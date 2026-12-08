@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         色花堂
 // @namespace    http://98tang.com/
-// @version      5.35
+// @version      5.36
 // @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期搬到标题下；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
 // @author       Chevy Yang
-// @match        https://dmn12.vip/*
+// @match        https://ianx.t5zcq.com/*
 // @grant        GM_xmlhttpRequest
 // @noframes
 // ==/UserScript==
@@ -15,8 +15,8 @@
   // ============================ 哨兵 ============================
 
   // 防双注入：同版本已占位则退出；旧版本占位（值不同）不退出，改写哨兵接管
-  if (document.documentElement.getAttribute('data-sehua') === '5.35') return;
-  document.documentElement.setAttribute('data-sehua', '5.35');
+  if (document.documentElement.getAttribute('data-sehua') === '5.36') return;
+  document.documentElement.setAttribute('data-sehua', '5.36');
 
   // ============================ 可调参数 ============================
 
@@ -103,11 +103,16 @@
   // val 为 null 时 new URL 会把它串成 "null" 并返回合法假地址，必须先挡
   const normalizeHttpUrl = val => { if (!val) return null; try { const u = new URL(val, location.href); return u.protocol.startsWith('http') ? u.href : null; } catch (e) { return null; } };
 
+  // 站点改版后卡片头 / 楼层头多了 <img class="user_avatar">，头像不是帖子图。
+  // class 和地址特征两条都判：模板改类名时地址特征还兜得住，换头像 CDN 时 class 还兜得住
+  const isAvatarUrl = url => /\/avatar\/|noavatar/i.test(url);
+
   // 从 img 上取真实图片地址（依次探测 data 属性，最后退回 src）
   function getRealSrc(img) {
-    for (const a of ['file', 'zoomfile', 'data-original']) { const u = normalizeHttpUrl(img.getAttribute(a)); if (u && !isPlaceholder(u)) return u; }
+    if (/user_avatar/.test(img.getAttribute('class') || '')) return null;
+    for (const a of ['file', 'zoomfile', 'data-original']) { const u = normalizeHttpUrl(img.getAttribute(a)); if (u && !isPlaceholder(u) && !isAvatarUrl(u)) return u; }
     const u = normalizeHttpUrl(img.getAttribute('src') || img.currentSrc);
-    return u && !isPlaceholder(u) ? u : null;
+    return u && !isPlaceholder(u) && !isAvatarUrl(u) ? u : null;
   }
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
