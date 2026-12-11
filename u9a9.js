@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         U9A9
 // @namespace    https://u9dz.cc/
-// @version      1.8
-// @description  U9A9：列表页把详情页的预览图搬到列表显示（最多 5 张，横图 4:3、竖图 3:4 居中裁切），缩略图组右上角显示图片数量/剩余数量；清掉全站推广（横幅、导航推广位、假告示条、详情页侧栏与 JuicyAds）
+// @version      1.9
+// @description  列表页把详情页的预览图搬到列表显示（最多 5 张，横图 4:3、竖图 3:4 居中裁切），缩略图组右上角显示图片总数/剩余张数；清掉全站推广（横幅、导航推广位、假告示条、详情页侧栏与 JuicyAds）
 // @author       Chevy Yang
 // @match        https://u9a9.win/*
 // @grant        GM_xmlhttpRequest
@@ -40,8 +40,8 @@
  *     第 2 个「推薦AI短劇」整条都是广告（有 adclick，整条删）
  *   - 详情页：nav 推广 li、首尾 .row.ad 横幅、两整块 .panel-body.ad-m-text 侧栏、
  *     正文上方的 JuicyAds <ins data-width data-height>
- *   - JuicyAds 的 ins 和 .img-container 同处一个 .panel-body，只能删它外层的 .row，
- *     连 panel 一起删会把正文图带走
+ *   - JuicyAds 的 ins 可能和正文图同处一个 .row/.center：容器里只要还有正文图/列表/分页，
+ *     就只摘 ins；容器里没有这些内容才整块删，避免把正文带走
  *
  * 【角标语义】
  *   详情页图片多于 5 张时显示 "+N"（没搬过来的剩余张数）；
@@ -57,9 +57,9 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.7';
+  const VERSION = '1.9';
 
-  // 防双注入：同版本已占位则退出；旧版本占位（值不同）不退出，改写哨兵接管
+  // 防双注入：同版本已占位则退出；旧版本留下的哨兵不阻止新版接管
   if (document.documentElement.getAttribute('data-u9a9') === VERSION) return;
   document.documentElement.setAttribute('data-u9a9', VERSION);
 
@@ -229,7 +229,7 @@
       active++;
       Promise.resolve()
         .then(job)
-        .catch(e => console.error('[U9A9缩略图]', e))
+        .catch(() => {})   // 单个任务出错只丢自己的缩略图，不能卡住并发计数
         .finally(() => { active--; pump(); });
     }
   }
@@ -289,9 +289,8 @@
 
     // 5) JuicyAds 广告位（<ins data-width data-height>）。
     //    列表页在表格下方的 .center.hidden-xs 里，详情页在正文上方的 .row 里。
-    //    只删 <ins> 会留下空壳，而且加载它的 jads.js 还在跑 —— 一块删。
-    //    判据里显式排除 .img-container / .torrent-list / .pagination，
-    //    免得哪个容器挑错把正文图或分页带走
+    //    优先连外层容器一起删（只删 ins 会留下空壳）；容器里还有正文图/列表/分页时，
+    //    只摘 ins，免得把内容带走
     document.querySelectorAll('ins[data-width][data-height]').forEach(ins => {
       const box = ins.closest('.row, .center');
       if (box && !box.querySelector('.img-container, .torrent-list, .pagination')) box.remove();
@@ -318,14 +317,14 @@
         inflight++;
         jobs.shift()(() => { inflight--; pump(); });
       }
-      // 有活才开定时器，队列空了立刻停，不留空转
+      // 有活才开定时器；队列空了立刻停，不留空转
       if (jobs.length && !timer) {
         timer = setInterval(() => {
           tokens = Math.min(CFG.imgTokenCap, tokens + 1);
           pump();
-          if (!jobs.length && timer) { clearInterval(timer); timer = null; }
         }, 1000 / CFG.imgStartPerSec);
       }
+      if (!jobs.length && timer) { clearInterval(timer); timer = null; }
     }
 
     return { push(job) { jobs.push(job); pump(); } };
@@ -339,9 +338,8 @@
     wrap.className = 'u9-thumbs';
 
     // 1 张：居中占半行；2 张：各一半铺满；3/4/5 张：等分整行。
-    // 括号里的 +1 是「多减 1px」：n 张等分加间隙正好等于 100%，亚像素舍入一旦超出
-    // 就会把最后一张挤到下一行。实测 1114px 容器 / 5 张 / 每张 216.6px 时溢出 0.95px 就换行。
-    // 注意别把这个 +1 当成"加 1px"改掉 —— 它在减号括号内，实际是让每张更窄。
+    // 括号里的 +1 是「多减 1px」：n 张等分加间隙正好 100%，亚像素舍入一超出就会把末张挤到下一行。
+    // 别当成"加 1px"改掉——它在减号括号内，实际让每张更窄。
     const cols = shown.length;
     wrap.style.setProperty('--u9-w', cols <= 1
       ? '50%'
@@ -390,16 +388,12 @@
       });
     });
 
-    // 有图没搬完 → "+N"；全搬完或不足 5 张 → 总数。
-    // 角标挂在 .u9-thumbs 上而不是最后一张图上：末图 404 会被 error 摘掉，
-    // 挂在图上角标就跟着一起消失，挂容器上则始终跟着整组走
-    const remain = images.length - shown.length;
-    if (cols) {
-      const badge = document.createElement('span');
-      badge.className = 'u9-badge';
-      badge.textContent = remain > 0 ? '+' + remain : String(images.length);
-      wrap.appendChild(badge);
-    }
+    // 角标：详情页图多于 5 张时显示没搬过来的张数（+N），否则显示总数。
+    // 挂在 .u9-thumbs 上而不是最后一张图上——末图 404 会被摘掉，挂图上角标会跟着消失
+    const badge = document.createElement('span');
+    badge.className = 'u9-badge';
+    badge.textContent = images.length > shown.length ? '+' + (images.length - shown.length) : String(images.length);
+    wrap.appendChild(badge);
 
     td.appendChild(wrap);
   }

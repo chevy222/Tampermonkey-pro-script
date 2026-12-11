@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         2048
 // @namespace    https://fby.hfz300.com/
-// @version      5.5
-// @description  2048：去广告（推荐块/导航条/影片横幅/打赏卡）；隐藏详情页侧栏；检索页高级搜索「所在版块」默认选中「國內原創」；去懒加载——列表原生 lazy 与详情页占位图（data-original/data-src）一律立即加载，防抖观察者只接管 AJAX 新插入的图（不监听属性变更）；图片加载队列（10 张/秒、在途≤10、首屏突发 10），列表页"搜索"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；右下角加载进度胶囊。
+// @version      5.6
+// @description  2048：去广告、隐藏详情页侧栏、检索页「所在版块」默认选中「國內原創」；图片开页即载（列表原生懒图与详情页占位图）；AJAX 新增图自动接管；图片按队列节奏加载（10 张/秒、在途≤10），列表页可切「队列模式」；右下角进度胶囊。
 // @author       Chevy Yang
 // @match        https://bbs.jiuose.com/*
 // @run-at       document-idle
@@ -12,6 +12,9 @@
 
 (function () {
   'use strict';
+
+  // 哨兵版本值，与元数据 @version 保持一致
+  const VERSION = '5.6';
 
   // ============================ 可调参数 ============================
 
@@ -31,18 +34,18 @@
   const IMG_TOKEN_CAP = 10;
   const IMG_HOLD_TIMEOUT = 10000;
 
-  // 队列模式开关状态的 localStorage 键名（'0'=关闭，恢复旧的一次性全量加载）
+  // 队列模式开关状态的 localStorage 键名（'0'=关闭，改为一次性全量加载）
   const QUEUE_KEY = 't2048QueueMode';
 
   // ============================ 哨兵 ============================
 
-  // 防双注入：同版本已占位则退出；旧版本占位（值不同）不退出，改写哨兵接管
-  if (document.documentElement.getAttribute('data-t2048') === '5.5') return;
-  document.documentElement.setAttribute('data-t2048', '5.5');
+  // 防双注入：同版本已占位则退出；旧版本留下的哨兵不阻止新版接管
+  if (document.documentElement.getAttribute('data-t2048') === VERSION) return;
+  document.documentElement.setAttribute('data-t2048', VERSION);
 
   // ============================ 样式 ============================
 
-  // 侧栏隐藏 + 站点占位 gif 背景清除 + 进度胶囊（沿用旧版式）
+  // 侧栏隐藏 + 站点占位 gif 背景清除 + 进度胶囊
   document.head.insertAdjacentHTML('beforeend', `<style>
     .r_two { display: none !important; }
     [style*="thumb-ing"] { background-image: none !important; }
@@ -109,11 +112,9 @@
     img.dataset.watched = '1';
     pill.add(1);
     // settledHere = 这张图的最终状态已确定（成功或明确失败）。守卫放在分支之前，
-    // 保证 load 和 error 各来一次也只结算一次（{once:true} 只管单个监听器自删，
-    // 挡不住 load 成功后 src 又被改成坏址导致的第二次事件）。
+    // 保证 load 和 error 各来一次也只结算一次（load 成功后 src 又被改成坏址会触发第二次事件）。
     // 超时路径不置位——那时只是转入"等待中"，迟到落地还要靠 resolveUndecided 补结算
     let settledHere = false, timedOut = false;
-    const settle = failed => { pill.settle(failed); };
     const start = poolDone => {
       let released = false;
       const release = () => { if (released) return; released = true; clearTimeout(to); if (poolDone) poolDone(); };
@@ -121,18 +122,18 @@
       img.addEventListener('load', () => {
         if (settledHere) { release(); return; }
         settledHere = true;
-        if (timedOut) pill.resolveUndecided(true); else settle(false);   // 迟到成功：补结算，不计失败
+        if (timedOut) pill.resolveUndecided(true); else pill.settle(false);   // 迟到成功：补结算，不计失败
         release();
       }, { once: true });
       img.addEventListener('error', () => {
         if (settledHere) { release(); return; }
         settledHere = true;
-        if (timedOut) pill.resolveUndecided(false); else settle(true);   // 迟到明确失败：补结算 + 计失败
+        if (timedOut) pill.resolveUndecided(false); else pill.settle(true);   // 迟到明确失败：补结算 + 计失败
         release();
       }, { once: true });
       action();
       // 触发后若图已完成（缓存命中/原本就加载完了），load 事件不会再触发，需同步结算
-      if (img.complete) { settledHere = true; if (img.naturalWidth > 0) settle(false); else settle(true); release(); }
+      if (img.complete) { settledHere = true; pill.settle(img.naturalWidth === 0); release(); }
     };
     if (queueEnabled) imgLoader.load(start); else start(null);
   }
@@ -161,10 +162,10 @@
     } catch (e) { return null; }
   };
 
-  // 处理单张图：占位图换 data 属性里的真址，原生懒图改立即加载；返回是否动了这张图。
+  // 处理单张图：占位图换 data 属性里的真址，原生懒图改立即加载。
   // 触发加载的动作交给 trackImage（计入胶囊 + 按队列模式节流）
   function deLazyImg(img) {
-    if (img.closest('picture') || img.getAttribute('srcset')) return false;   // 响应式图不碰
+    if (img.closest('picture') || img.getAttribute('srcset')) return;   // 响应式图不碰
     const real = absUrl(img.getAttribute('data-original') || img.getAttribute('data-src') || img.getAttribute('data-lazy-src'));
     let touched = false;
     if (real && isPlaceholderSrc(img.getAttribute('src'))) {
@@ -181,7 +182,6 @@
         if (a && !a.getAttribute('target')) { a.target = '_blank'; a.rel = 'noopener'; }
       }
     }
-    return touched;
   }
 
   // 批量处理容器内所有图
@@ -204,18 +204,16 @@
 
     settle(failed) { this.settled++; if (failed) this.failed++; this.render(); },
 
-    // 超时只释放池配额，图仍在等响应——记为"未决"，不算失败（失败只认明确的 error）：
-    // 胶囊不淡出，文案显示"N 张等待中"，一直等到图真正落地或用户介入（刷新）。
-    // 不做"超时两次就判失败"的兜底——那会制造 settled 越界、迟到误清计时器、宽限不顺延三类 bug，
-    // 而且把"还在等"谎报成"失败了"。宁可让胶囊一直挂着等用户处理。
+    // 超时只释放池配额，图仍在等响应——记为"未决"，不算失败（失败只认明确的 error：
+    // 404/连接被拒/解码失败）。胶囊不淡出，一直显示"等待 N"，等图真正落地或用户刷新。
+    // 不要把超时改判成失败：那会把"还在等"谎报成"失败了"
     markUndecided() {
       this.undecided++;
       this.render();
     },
 
     // 未决图迟到落地：补结算。lateOk=true 迟到成功（不计失败），false 迟到明确失败。
-    // 账上没有未决就直接返回：正常流程走不到这里，真走到了说明不变式已破（配对丢了），
-    // 这时再多记一个 settled 会让"成功+失败+等待"超过"共"，宁可不记账也不谎报
+    // 账上没有未决就返回：此时再记 settled 会让"成功+失败+等待"超过"共"
     resolveUndecided(lateOk) {
       if (!this.undecided) return;
       this.undecided--;
@@ -250,15 +248,18 @@
     hide() {
       const el = this.el; if (!el) return;
       el.style.opacity = '0';
-      setTimeout(() => { el.remove(); this.el = null; }, 400);   // 只摘节点不清计数：后续再插入图胶囊能重建
+      // 这 400ms 里若又有新图入账（add 会把 opacity 复原），就不能再把节点摘掉
+      setTimeout(() => {
+        if (this.el !== el || el.style.opacity !== '0') return;
+        el.remove(); this.el = null;
+      }, 400);   // 只摘节点不清计数：后续再插入图时胶囊能重建
     }
   };
 
   // ============================ 检索页默认板块 ============================
 
   // 高级搜索面板的「所在版块」默认选中国内原创（fid=15）。
-  // 只在用户未做选择（值 all/空）时改一次：页面重载后恢复默认，
-  // 但用户手动改选（含切回"全部版块分类"）后脚本不再插手
+  // 只在用户未做选择（值 all/空）时改一次；用户手动改选后脚本不再插手
   function applyDefaultSearchBoard() {
     if (location.pathname.indexOf('/search.php') === -1) return;
     const panel = document.getElementById('advanced_search');
@@ -269,9 +270,7 @@
     // 优先按 value 命中；站方改编号时按繁体/简体文本兜底
     const opt = options.find(o => o.value === '15')
              || options.find(o => /國內原創|国内原创/.test(o.textContent));
-    if (!opt) return;
-    sel.value = opt.value;
-    sel.dispatchEvent(new Event('change', { bubbles: true }));   // 无 onchange 绑定，派发只为兼容后续联动
+    if (opt) sel.value = opt.value;
   }
 
   // ============================ 启动 ============================

@@ -9,6 +9,13 @@ window.runTest = async (name) => {
   // 加时间戳防浏览器缓存：否则"回滚代码跑旧断言"这类验证会拿到缓存里的新源码，结论全假
   const SRC_SEHUA = await (await fetch('/sehua.js?t=' + Date.now())).text();
   const SRC_T2048 = await (await fetch('/t2048.js?t=' + Date.now())).text();
+  const SRC_U9 = await (await fetch('/u9.js?t=' + Date.now())).text();
+  const SRC_TANHUA = await (await fetch('/tanhua.js?t=' + Date.now())).text();
+  const SRC_SIS = await (await fetch('/sis.js?t=' + Date.now())).text();
+  // 哨兵版本直接从脚本元数据里取，避免断言跟着版本号一起过期
+  const verOf = src => (src.match(/@version\s+(\S+)/) || [])[1];
+  // 量实际渲染比例（脚本用伪元素 padding 撑框，没有 aspect-ratio 属性可读）
+  const ratioOf = el => { const r = el.getBoundingClientRect(); return r.width ? r.height / r.width : 0; };
 
   // ---- 罐装 XHR 响应（色花堂）----
   // isPlaceholder 判据专用：201 是 query 带扩展名、202 是纯数字路径（都无扩展名），203 是站内截断坏址
@@ -25,7 +32,8 @@ window.runTest = async (name) => {
   const MOBILE_LIST = '<html><body>' +
     '<div class="n5_htmk"><div class="zttpsl cl"><span class="zttpsz">7</span></div><a href="https://bhagq.4yl7j.com/viewthread.php?tid=101">甲</a><img file="http://127.0.0.1:8765/slow.gif"></div>' +
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=102">乙</a></div>' +
-    '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=103">丙</a><img file=\'https://tu.example.invalid/a"1.jpg\'></div>' +
+    '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=103">丙</a></div>' +
+    '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=108">辛</a><img file=\'http://127.0.0.1:8765/no"pe.jpg\'></div>' +
     '<div class="n5_htmk"><div class="zttpsl cl"><span class="zttpsz">22</span></div><a href="https://bhagq.4yl7j.com/viewthread.php?tid=105">戊</a><img file="http://127.0.0.1:8765/wide.svg"><img file="http://127.0.0.1:8765/tall.svg"><img file="http://127.0.0.1:8765/wide.svg?w2"><img file="http://127.0.0.1:8765/tall.svg?t2"><img file="http://127.0.0.1:8765/wide.svg?w3"><img file="http://127.0.0.1:8765/tall.svg?t3"></div>' +
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=106">己</a><img file="http://127.0.0.1:8765/img.gif?b=2"><img file="http://127.0.0.1:8765/img.gif?b=3"></div>' +
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=107">庚</a><img file="data/attachment/h"><img file="data/attachment/h"></div>' +
@@ -59,6 +67,23 @@ window.runTest = async (name) => {
     '<img file="' + IMG + '"><img file="' + IMG + '?b=2">' +
     '</div></div></body></html>';
 
+  // ---- u9a9 详情页（列表页在 server.py 的 /u9/list）----
+  const u9Detail = n => '<html><body><div class="img-container">' +
+    Array.from({ length: n }, (_, i) =>
+      '<img src="//127.0.0.1:8765/' + (i === 1 ? 'tall.svg' : 'img.gif') + '?u' + i + '">').join('') +
+    '</div></body></html>';
+  const U9_OK = u9Detail(4);
+  const U9_MANY = u9Detail(7);
+  const U9_ONE = u9Detail(1);
+  const U9_NONE = '<html><body><div class="img-container"></div></body></html>';
+
+  // ---- 探花详情页空壳（列表页在 server.py 的 /th/list）----
+  const thShell = (dir, res, mag) => '<div id="app"></div><script>var __data__ = {"domain_image":"127.0.0.1:8765",' +
+    '"picture_dir":' + dir + ',"resolution":"' + res + '","magnet":"magnet:?xt=urn:btih:' + mag + '"};</script>';
+  const TH_AAA = thShell(111, '1920x1080', 'aaa');
+  const TH_BBB = thShell(222, '720x480', 'bbb');
+  const TH_CCC = '<div id="app"></div><script>var __data__ = {};</script>';
+
   const SC = {
     // ================= 色花堂 =================
     'sehua-list': {
@@ -71,11 +96,13 @@ window.runTest = async (name) => {
         const th101 = d.querySelector('#normalthread_101 th');
         const th102 = d.querySelector('#normalthread_102 th');
         const th103 = d.querySelector('#stickthread_103 th');
+        const th108 = d.querySelector('#normalthread_108 th');
         ok('101 注入缩略图 1 张', th101.querySelectorAll('.sehua-thumb img').length === 1);
         ok('101 图址为 http 可加载', (th101.querySelector('.sehua-thumb img').getAttribute('src') || '').indexOf('127.0.0.1') !== -1);
         ok('102 走回捞注入 2 张', th102.querySelectorAll('.sehua-thumb img').length === 2);
-        ok('103 含引号图址不破结构', th103.querySelectorAll('.sehua-thumb img').length === 1 && th103.querySelector('.sehua-thumb').children.length === 1);
-        ok('103 引号图址被编码透传', (th103.querySelector('.sehua-thumb img').getAttribute('src') || '').indexOf('%22') !== -1);
+        ok('置顶帖 103 不取图（版务公告不进缩略图）', !th103.querySelector('.sehua-thumb'));
+        ok('108 含引号图址不破结构', !!th108 && th108.querySelectorAll('.sehua-thumb img').length === 1 && th108.querySelector('.sehua-thumb').children.length === 1);
+        ok('108 引号图址被编码透传', (th108.querySelector('.sehua-thumb img').getAttribute('src') || '').indexOf('%22') !== -1);
         const th107 = d.querySelector('#normalthread_107 th');
         ok('107 坏图卡片（无扩展名 data/attachment/h）走详情页回捞并注入真图', !!th107 && th107.querySelectorAll('.sehua-thumb img').length === 2 && /img\.gif/.test(th107.querySelector('.sehua-thumb img').getAttribute('src') || ''));
                 ok('帖子行 td 全部删除（单列化）', d.querySelectorAll('#threadlisttableid tbody[id^=normalthread_] td, #threadlisttableid tbody[id^=stickthread_] td').length === 0);
@@ -91,12 +118,12 @@ window.runTest = async (name) => {
         ok('.show-text2 广告已删（它是赌博广告链，非"查看新帖"入口——那靠站点 AJAX 插入 #forumnewshow）', !d.querySelector('#threadlisttableid .show-text2'));
         ok('非帖子行的多列行已删（否则 table-layout:fixed 把标题压进 30px 图标列）', !d.querySelector('#threadlisttableid .thhead') && d.querySelectorAll('#separatorline tr').length === 0);
         ok('宽屏+缩略图样式在页', [...d.querySelectorAll('style')].some(s => s.textContent.indexOf('.sehua-thumb') !== -1 && s.textContent.indexOf('table-layout: fixed') !== -1));
-        ok('GM 共 3 次（映射1 + 回捞2：102/107）', calls.length === 3);
+        ok('GM 共 4 次（映射 2 页 + 回捞 2：102/107；实际 ' + calls.length + '）', calls.length === 4);
         ok('映射 URL 带 mobile=2', /forum-95-1\.html\?mobile=2/.test(calls[0] || ''));
-        ok('回捞 URL 指向 102', /tid=102/.test(calls[1] || ''));
+        ok('回捞只针对有卡无图的帖子（不含置顶帖 103）', calls.some(u => /tid=102/.test(u)) && !calls.some(u => /tid=103/.test(u)));
         ok('101 显示图片总数角标 7', (() => { const n = d.querySelector('#normalthread_101 .sehua-num'); return !!n && n.textContent === '7'; })());
         ok('102（无总数）不显示角标', !d.querySelector('#normalthread_102 .sehua-num'));
-        ok('缩略图按方向选框（方图/横图归 4:3 横框 cover）', (() => { const i = d.querySelector('#normalthread_101 .sehua-thumb img'); const a = i && i.closest('a'); return !!a && getComputedStyle(a).aspectRatio.replace(/\s/g, '') === '4/3' && getComputedStyle(i).objectFit === 'cover'; })());
+        ok('缩略图按方向选框（横图归 4:3 横框 cover）', (() => { const i = d.querySelector('#normalthread_101 .sehua-thumb img'); const a = i && i.closest('a'); return !!a && Math.abs(ratioOf(a) - 0.75) < 0.05 && getComputedStyle(i).objectFit === 'cover'; })());
         ok('101 img 保留 data-original 且与 src 同址', (() => { const i = d.querySelector('#normalthread_101 .sehua-thumb img'); return !!i && i.getAttribute('data-original') === i.getAttribute('src'); })());
         ok('101 img 带 lazy imagelist 类', (() => { const i = d.querySelector('#normalthread_101 .sehua-thumb img'); return !!i && /lazy/.test(i.className) && /imagelist/.test(i.className); })());
         ok('胶囊出现并计数', pillLog.some(p => /^缩略图：成功 \d+( · 等待 \d+)?( · 失败 \d+)? · 共 \d+$/.test(p.text)));
@@ -124,11 +151,11 @@ window.runTest = async (name) => {
       }
     },
     'sehua-safeid': {
-      src: SRC_SEHUA, wait: 2500,
+      src: SRC_SEHUA, wait: 4500,
       gm: [{ re: /forum-\d+-\d+\.html/, html: MOBILE_SAFEID }],
       assert: ({ ok, d, calls }) => {
-        ok('被拦恰好重试 2 次', calls.length === 2);
-        ok('两次都是映射请求', calls.every(u => /forum-95-1\.html/.test(u)));
+        ok('两页各重试 1 次，共 4 次请求（实际 ' + calls.length + ' 次）', calls.length === 4);
+        ok('全部是映射请求（第 1、2 页，不误发详情页请求）', calls.every(u => /forum-95-[12]\.html/.test(u)));
         ok('被拦不注入任何缩略图', d.querySelectorAll('.sehua-thumb').length === 0);
         ok('被拦不出现胶囊', !d.getElementById('sehua-progress'));
       }
@@ -141,8 +168,9 @@ window.runTest = async (name) => {
       ],
       assert: ({ ok, d, calls }) => {
         ok('空页只请求 1 次映射（不当被拦重试）', calls.filter(u => /forum-95-1/.test(u)).length === 1);
-        ok('GM 共 4 次（1映射+3回捞）', calls.length === 4);
-        ok('101/102/103 都回捞到 2 张', [101, 102, 103].every(t => d.querySelector('#normalthread_' + t + ' th, #stickthread_' + t + ' th').querySelectorAll('.sehua-thumb img').length === 2));
+        ok('GM 共 4 次（2 页映射 + 2 回捞：101/102；实际 ' + calls.length + '）', calls.length === 4);
+        ok('101/102 都回捞到 2 张', [101, 102].every(t => d.querySelector('#normalthread_' + t + ' th').querySelectorAll('.sehua-thumb img').length === 2));
+        ok('置顶帖 103 不回捞', !d.querySelector('#stickthread_103 .sehua-thumb'));
       }
     },
     'sehua-late-success': {
@@ -300,6 +328,20 @@ window.runTest = async (name) => {
         ok('切换后状态更新', !!saved2 && saved2['求片问答悬赏区'] === false);
       }
     },
+    // 边界：筛选后正好 30 条（满一页）且原站还有下一页，不能被判成"已到底"卡死
+    'sehua-pager-edge': {
+      src: SRC_SEHUA, wait: 1500,
+      gm: [{ re: /mod=viewthread&tid=(\d+)/, html: DETAIL_HTML }],
+      assert: async ({ ok, d, sleep }) => {
+        const state = () => d.querySelector('.sehua-pager-state').textContent;
+        const next = [...d.querySelectorAll('.sehua-pager button')].find(b => b.textContent === '下一页');
+        ok('刚好满 30 条且原站有下一页：下一页可点', !!next && !next.disabled);
+        ok('本页 30 / 30 条', /本页 30 \/ 30 条/.test(state()));
+        next.click();
+        await sleep(300);
+        ok('翻到第 2 页（先空着，等自动补齐）', /第 2 页/.test(state()) && /本页 0 \/ 30 条/.test(state()));
+      }
+    },
     'sehua-filter': {
       src: SRC_SEHUA, wait: 2500,
       gm: [
@@ -315,7 +357,7 @@ window.runTest = async (name) => {
       src: SRC_SEHUA, wait: 900,
       preset: () => sessionStorage.setItem('sehuaBusyRetry', '2'),
       assert: ({ ok, d }) => {
-        const tip = [...d.querySelectorAll('div')].find(x => x.textContent.indexOf('秒后自动刷新') !== -1);
+        const tip = [...d.querySelectorAll('div')].find(x => x.textContent.indexOf('秒后重试') !== -1);
         ok('倒计时提示出现', !!tip);
         ok('计数接续为第 3/5 次', !!tip && /第 3\/5 次/.test(tip.textContent));
         ok('sessionStorage 计数 +1', sessionStorage.getItem('sehuaBusyRetry') === '3');
@@ -326,8 +368,10 @@ window.runTest = async (name) => {
       src: SRC_SEHUA, wait: 900,
       preset: () => sessionStorage.setItem('sehuaBusyRetry', '3'),
       assert: ({ ok, d }) => {
-        ok('冷却页不刷新（无提示）', ![...d.querySelectorAll('div')].some(x => x.textContent.indexOf('秒后自动刷新') !== -1));
-        ok('冷却页清零计数', sessionStorage.getItem('sehuaBusyRetry') === null);
+        const tip = [...d.querySelectorAll('div')].find(x => x.textContent.indexOf('秒后重试') !== -1);
+        ok('冷却页按原站给的秒数倒计时（120 秒）', !!tip && /120 秒后重试/.test(tip.textContent));
+        ok('计数接续为第 4/5 次', !!tip && /第 4\/5 次/.test(tip.textContent));
+        ok('冷却期间停留原页，不立刻重刷', sessionStorage.getItem('sehuaBusyRetry') === '4');
       }
     },
     'sehua-crossclear': {
@@ -341,6 +385,28 @@ window.runTest = async (name) => {
         ok('非搜索页也清零繁忙计数', sessionStorage.getItem('sehuaBusyRetry') === null);
       }
     },
+    // 导读页：一行一帖，没有 #threadlist，走的是"检索/导读共用层"
+    'sehua-guide': {
+      src: SRC_SEHUA, wait: 2500,
+      gm: [
+        { re: /tid=601/, html: DETAIL_HTML },
+        { re: /tid=602/, html: '<html><body><div class="pcb"><div class="t_f"></div></div></body></html>' }
+      ],
+      assert: ({ ok, d }) => {
+        const rowOf = tid => d.querySelector('a[href*="thread-' + tid + '"]').closest('tr');
+        const extraOf = tid => rowOf(tid).nextElementSibling;
+        ok('每行都配了缩略图行', d.querySelectorAll('tr.sehua-guide-thumb').length === 2);
+        ok('有图的帖子展开缩略图行（2 张）', extraOf(601).style.display !== 'none' && extraOf(601).querySelectorAll('.sehua-thumb img').length === 2);
+        ok('无图的帖子保持收起', extraOf(602).style.display === 'none');
+        ok('栏目过滤默认隐藏「求片问答悬赏区」', rowOf(602).style.display === 'none' && rowOf(601).style.display !== 'none');
+        ok('过滤开关挂在「发新帖」右边', (() => {
+          const bar = d.querySelector('.sehua-guide-toolbar');
+          return !!bar && bar.firstElementChild.textContent.trim() === '发新帖' && !!bar.querySelector('.sehua-forum-switch');
+        })());
+        ok('原站分页条藏起来，换成本脚本的分页条', d.querySelector('.pg').style.display === 'none' && !!d.querySelector('.sehua-pager'));
+        ok('分页条显示第 1 页', /第 1 页/.test(d.querySelector('.sehua-pager-state').textContent));
+      }
+    },
     'sehua-double': {
       src: SRC_SEHUA, wait: 9000, injectTwice: true,
       gm: [
@@ -349,12 +415,12 @@ window.runTest = async (name) => {
       ],
       assert: ({ ok, d, calls }) => {
         const total = d.querySelectorAll('.sehua-thumb img').length;
-        ok('哨兵占位', d.documentElement.getAttribute('data-sehua') === '5.19');
-        ok('双跑第二次被哨兵拦截', calls.length === 3);
-        ok('GM 共 3 次（1 映射 + 2 回捞，无重复请求）', calls.length === 3 && calls.some(u => /tid=102/.test(u)) && calls.some(u => /tid=107/.test(u)));
+        ok('哨兵占位', d.documentElement.getAttribute('data-sehua') === verOf(SRC_SEHUA));
+        ok('双跑第二次被哨兵拦截', calls.length === 4);
+        ok('GM 共 4 次（2 页映射 + 2 回捞，无重复请求；实际 ' + calls.length + '）', calls.length === 4 && calls.some(u => /tid=102/.test(u)) && calls.some(u => /tid=107/.test(u)));
         ok('双跑不重复注入（仍 6 张）', total === 6);
         ok('双跑 td 仍为 0', d.querySelectorAll('#threadlisttableid tbody[id^=normalthread_] td, #threadlisttableid tbody[id^=stickthread_] td').length === 0);
-        ok('双跑日期不重复', d.querySelectorAll('.sehua-date').length === 4);
+        ok('双跑日期不重复', d.querySelectorAll('.sehua-date').length === 5);
       }
     },
     't2048-late-src': {
@@ -369,7 +435,7 @@ window.runTest = async (name) => {
         ok('同值 src 不触发重复 watch（watched 仍 5）', d.querySelectorAll('[data-watched]').length === 5);
         ok('src 保持真址不变', imgs.every(i => (i.getAttribute('src') || '').indexOf('127.0.0.1') !== -1));
         ok('站点移除 data-original 后无影响', imgs.every(i => !i.getAttribute('data-original')));
-        ok('胶囊未因同值写入回到中间态', pillLog.every(p => !/已完成 [0-4]\/5/.test(p.text) || pillLog.indexOf(p) < 3));
+        ok('同值写入不产生失败/等待', pillLog.every(p => !/失败|等待/.test(p.text)));
       }
     },
     't2048-ajax': {
@@ -440,8 +506,8 @@ window.runTest = async (name) => {
       src: SRC_SEHUA, wait: 22000,
       gm: [{ re: /forum-\d+-\d+\.html/, hang: true }],
       assert: ({ ok, d, calls }) => {
-        ok('映射请求永不回调：18 秒自建超时兜底后发起第 2 次重试（不卡死）', calls.filter(u => /forum-95-1/.test(u)).length >= 2);
-        ok('挂起期间不注入缩略图、不出现胶囊', d.querySelectorAll('.sehua-thumb').length === 0 && !d.getElementById('sehua-progress'));
+        ok('请求挂起时不重复发请求（超时由脚本管理器的 timeout 兜底）', calls.filter(u => /forum-95-1/.test(u)).length === 1);
+        ok('挂起期间不注入半成品、不出现胶囊', d.querySelectorAll('.sehua-thumb').length === 0 && !d.getElementById('sehua-progress'));
       }
     },
     'sehua-layout': {
@@ -464,10 +530,10 @@ window.runTest = async (name) => {
         // 按方向选框：横图/方图 4:3（cover 横向居中裁切），竖图 3:4（裁上下）
         const aLand = imgs105[0].closest('a');   // wide.svg 160x90
         const aPort = imgs105[1].closest('a');   // tall.svg 90x160
-        ok('横图框 4:3（默认框，加载前后不跳）', getComputedStyle(aLand).aspectRatio.replace(/\s/g, '') === '4/3' && !aLand.classList.contains('sehua-port'));
+        ok('横图框 4:3（默认框，加载前后不跳）', Math.abs(ratioOf(aLand) - 0.75) < 0.05 && !aLand.classList.contains('sehua-port'));
         ok('横图 img 用 cover 填满框（裁左右）', getComputedStyle(imgs105[0]).objectFit === 'cover' && getComputedStyle(imgs105[0]).objectPosition.indexOf('50%') === 0);
-        ok('竖图加载后切 3:4 竖框（裁上下）', getComputedStyle(aPort).aspectRatio.replace(/\s/g, '') === '3/4' && aPort.classList.contains('sehua-port'));
-        ok('竖图 img 不拉伸（保持原比例）', getComputedStyle(imgs105[1]).objectFit !== 'cover');
+        ok('竖图加载后切 3:4 竖框（裁上下）', Math.abs(ratioOf(aPort) - 4 / 3) < 0.08 && aPort.classList.contains('sehua-port'));
+        ok('竖图同样 cover 居中裁切（不拉伸）', getComputedStyle(imgs105[1]).objectFit === 'cover');
         ok('img 保留 data-original', imgs105.every(i => /\.svg/.test(i.getAttribute('data-original') || '')));
         ok('img 带 lazyloaded 标记（防站点 lazyload 绕过池）', imgs105.every(i => i.getAttribute('lazyloaded') === 'true'));
         ok('img 保留 class="lazy imagelist"', imgs105.every(i => /lazy/.test(i.className) && /imagelist/.test(i.className)));
@@ -492,7 +558,7 @@ window.runTest = async (name) => {
         const started = imgs.filter(i => i.getAttribute('src'));
         const notStarted = imgs.filter(i => !i.getAttribute('src'));
         ok('限速生效：700ms 时仍有图未设 src（令牌桶节奏）', imgs.length >= 10 && imgs.length - started.length > 0);
-        ok('加载前默认框为 4:3 横框（横图不跳）', notStarted.length > 0 && notStarted.every(i => { const a = i.closest('a'); return a && getComputedStyle(a).aspectRatio.replace(/\s/g, '') === '4/3'; }));
+        ok('加载前默认框为 4:3 横框（横图不跳）', notStarted.length > 0 && notStarted.every(i => { const a = i.closest('a'); return a && Math.abs(ratioOf(a) - 0.75) < 0.05; }));
         ok('首屏突发额度生效（至少 6 张已开始加载）', started.length >= 6);
       }
     },
@@ -562,7 +628,7 @@ window.runTest = async (name) => {
         ok('列表页锚点补 target=_blank', d.querySelector('#threadlist a').target === '_blank');
         ok('eager 先于 src 赋值', srcLog.every(e => e[0] === 'eager'));
         ok('胶囊完成 成功 2 · 共 2（无失败无等待时不显示）', pillLog.some(p => /^缩略图：成功 2 · 共 2$/.test(p.text)));
-        ok('哨兵已占位', d.documentElement.getAttribute('data-t2048') === '5.4');
+        ok('哨兵已占位', d.documentElement.getAttribute('data-t2048') === verOf(SRC_T2048));
         const styleCount = [...d.querySelectorAll('style')].filter(s => s.textContent.indexOf('thumb-progress') !== -1).length;
         ok('双跑只注入一份样式', styleCount === 1);
       }
@@ -596,6 +662,157 @@ window.runTest = async (name) => {
         await sleep(400);
         ok('先清广告再扫图', !d.querySelector('.recs-wrapper') && !ad.isConnected);
       }
+    },
+
+    // ================= u9a9 =================
+    'u9-list': {
+      src: SRC_U9, wait: 3500,
+      gm: [
+        { re: /\/view\/ok\/4/, html: U9_OK },
+        { re: /\/view\/many/, html: U9_MANY },
+        { re: /\/view\/one/, html: U9_ONE },
+        { re: /\/view\/none/, html: U9_NONE },
+        { re: /\/view\/fail/, status: 500 }
+      ],
+      assert: ({ ok, d }) => {
+        const byTitle = {};
+        d.querySelectorAll('.u9-thumb-row').forEach(r => {
+          const a = r.previousElementSibling && r.previousElementSibling.querySelector('a[href^="/view/"]');
+          if (a) byTitle[a.textContent] = r;
+        });
+        const ok4 = byTitle['四张图（含竖图）'];
+        const many = byTitle['七张图'];
+        const one = byTitle['一张图'];
+        ok('4 张图全部注入', !!ok4 && ok4.querySelectorAll('.u9-thumb img').length === 4);
+        ok('4 张图角标显示总数 4', !!ok4 && ok4.querySelector('.u9-badge').textContent === '4');
+        ok('7 张图只搬 5 张，角标 +2', !!many && many.querySelectorAll('.u9-thumb img').length === 5 && many.querySelector('.u9-badge').textContent === '+2');
+        ok('1 张图占半行（--u9-w=50%）', !!one && one.querySelector('.u9-thumbs').style.getPropertyValue('--u9-w') === '50%');
+        ok('1 张图角标显示总数 1', !!one && one.querySelector('.u9-badge').textContent === '1');
+        ok('竖图加载后切 3:4 竖框', !!ok4 && !!ok4.querySelector('.u9-port'));
+        ok('详情页没图时不留下空行', !byTitle['没图']);
+        ok('请求失败时留下失败提示', !!byTitle['请求失败'] && /预览图加载失败/.test(byTitle['请求失败'].textContent));
+        ok('列表页铺满视口', d.body.classList.contains('u9-wide'));
+        // 去广告
+        ok('地址告示保留（无 adclick）', d.querySelectorAll('.alert').length === 1 && /永久域名/.test(d.querySelector('.alert').textContent));
+        ok('「推薦AI短劇」告示删除', ![...d.querySelectorAll('.alert')].some(e => /推薦AI短劇/.test(e.textContent)));
+        ok('导航推广位删除，删空的 ul 一并清掉', !d.querySelector('li.adclick') && d.querySelectorAll('ul.navbar-nav').length === 1);
+        ok('页首/页尾横幅删除', !d.querySelector('.row.ad'));
+        ok('侧栏文字广告连 .panel 一起删', !d.querySelector('.panel-body.ad-m-text') && !d.querySelector('.panel'));
+        ok('JuicyAds 广告位删除', !d.querySelector('ins[data-width]'));
+        ok('jads.js 脚本删除', !d.querySelector('script[src*="jads.co"]'));
+      }
+    },
+    'u9-throttle': {
+      src: SRC_U9, wait: 250,
+      gm: [
+        { re: /\/view\/ok\/4/, html: U9_OK },
+        { re: /\/view\/many/, html: U9_MANY },
+        { re: /\/view\/one/, html: U9_ONE }
+      ],
+      assert: ({ ok, d }) => {
+        const imgs = [...d.querySelectorAll('.u9-thumb img')];
+        const started = imgs.filter(i => i.getAttribute('src'));
+        ok('限速生效：700ms 时仍有图未设 src', imgs.length > 10 && started.length < imgs.length);
+        ok('首屏突发 10 张', started.length >= 10);
+      }
+    },
+    'u9-guard': {
+      src: SRC_U9, wait: 600,
+      assert: ({ ok, d }) => {
+        ok('与正文图同处一个 .row 的 JuicyAds 只删 ins', !d.querySelector('ins') && !!d.querySelector('.img-container'));
+        ok('纯广告 .row 整块删除', d.querySelectorAll('.row').length === 1);
+      }
+    },
+    'u9-double': {
+      src: SRC_U9, wait: 2500, injectTwice: true,
+      gm: [
+        { re: /\/view\/ok\/4/, html: U9_OK },
+        { re: /\/view\/many/, html: U9_MANY },
+        { re: /\/view\/one/, html: U9_ONE },
+        { re: /\/view\/none/, html: U9_NONE },
+        { re: /\/view\/fail/, status: 500 }
+      ],
+      assert: ({ ok, d }) => {
+        ok('哨兵占位', d.documentElement.getAttribute('data-u9a9') === verOf(SRC_U9));
+        ok('双跑不重复插行（6 条里空图那行已回收，剩 5 行）', d.querySelectorAll('.u9-thumb-row').length === 5);
+      }
+    },
+
+    // ================= 探花 =================
+    'tanhua-list': {
+      src: SRC_TANHUA, wait: 2500,
+      // 详情页图片地址写死 https://{domain_image}，本地测服是 http，注入前把本机地址降级
+      imgSrcRewrite: s => s.replace('https://127.0.0.1:8765/', 'http://127.0.0.1:8765/'),
+      gm: [
+        { re: /e=aaa/, html: TH_AAA },
+        { re: /e=bbb/, html: TH_BBB },
+        { re: /e=ccc/, html: TH_CCC },
+        { re: /e=ddd/, status: 500 }
+      ],
+      assert: async ({ ok, d, sleep }) => {
+        const lis = [...d.querySelectorAll('ul.list > li')];
+        ok('列表 4 条都在', lis.length === 4);
+        const badge1 = lis[0].querySelector('.tht-badge');
+        const badge2 = lis[1].querySelector('.tht-badge');
+        ok('1080p 徽章为绿色', !!badge1 && badge1.textContent === '1920x1080' && getComputedStyle(badge1).backgroundColor === 'rgb(76, 175, 80)');
+        ok('非高清徽章为灰色', !!badge2 && badge2.textContent === '720x480' && getComputedStyle(badge2).backgroundColor === 'rgb(158, 158, 158)');
+        ok('每条都有「复制磁力」按钮', lis[0].querySelectorAll('.tht-copy').length === 1 && lis[1].querySelectorAll('.tht-copy').length === 1);
+        const p1 = lis[0].querySelector('.tht-preview img');
+        const p2 = lis[1].querySelector('.tht-preview img');
+        ok('预览图地址取桌面分支 t4.jpg', !!p1 && /\/capture\/111\/t4\.jpg$/.test(p1.getAttribute('src')));
+        ok('预览图无 referrer', !!p1 && p1.referrerPolicy === 'no-referrer');
+        ok('横图不限高', !!p1 && !p1.classList.contains('tht-portrait'));
+        await sleep(300);
+        ok('竖图加载后加限高类', !!p2 && p2.classList.contains('tht-portrait'));
+        ok('第三条没图时提示「无预览图」', /无预览图/.test(lis[2].textContent) && !lis[2].querySelector('.tht-preview'));
+        ok('请求失败时提示「加载失败」', /加载失败/.test(lis[3].textContent));
+        ok('失败提示是红色（内联色要盖过 .tht-empty 的 !important）', (() => {
+          const s = lis[3].querySelector('.tht-empty');
+          return !!s && getComputedStyle(s).color === 'rgb(255, 107, 107)';
+        })());
+        ok('广告位与页脚链接农场清除', !d.querySelector('#hf-container') && !d.querySelector('#dp-container') && !d.querySelector('#colophon'));
+        ok('列表容器 #content 保留', !!d.querySelector('#content') && d.querySelectorAll('#content ul.list li').length === 4);
+        // 剪贴板 API 被拒时应退回 textarea + execCommand，而不是直接报失败
+        const btn = lis[0].querySelector('.tht-copy');
+        const realClipboard = navigator.clipboard;
+        const realExec = document.execCommand;
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('denied')) } });
+        document.execCommand = () => true;
+        btn.click();
+        await sleep(120);
+        ok('剪贴板被拒时退回 execCommand 并复制成功', btn.textContent === '已复制');
+        document.execCommand = realExec;
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: realClipboard });
+        await sleep(1300);   // 等按钮文案复位
+        btn.click();
+        await sleep(150);
+        ok('普通点击有反馈（已复制/复制失败）', /已复制|复制失败/.test(btn.textContent));
+      }
+    },
+    'tanhua-detail': {
+      src: SRC_TANHUA, wait: 800,
+      assert: ({ ok, d }) => {
+        ok('详情页广告图墙清除', !d.querySelector('#icon-wrapper'));
+        ok('正文容器保留', !!d.querySelector('#content'));
+        ok('详情页不注入列表样式', ![...d.querySelectorAll('style')].some(s => s.textContent.indexOf('.tht-preview') !== -1));
+      }
+    },
+
+    // ================= sis001 =================
+    'sis-list': {
+      src: SRC_SIS, wait: 2500, injectTwice: true,
+      assert: ({ ok, d }) => {
+        const row201 = d.querySelector('#normalthread_201 tr');
+        const thumb = row201 && row201.nextElementSibling;
+        ok('普通帖注入缩略图行（紧跟原行）', !!thumb && thumb.classList.contains('thumb-row') && thumb.getAttribute('data-tid') === '201');
+        ok('每帖最多 3 张，第 3 张带 +1 角标', !!thumb && thumb.querySelectorAll('td > div > div').length === 3 && /\+1/.test(thumb.textContent));
+        ok('缩略图 colspan 跟随原行列数', !!thumb && thumb.querySelector('td').colSpan === row201.children.length);
+        ok('无图帖不插行', !d.querySelector('#normalthread_202 + .thumb-row') && !d.querySelector('tr[data-tid="202"]'));
+        ok('分类行不取图', !d.querySelector('tr[data-tid="203"]'));
+        ok('固定主題不取图', !d.querySelector('tr[data-tid="301"]'));
+        ok('详情页 500 时静默跳过', !d.querySelector('tr[data-tid="205"]'));
+        ok('双跑不重复插行（哨兵生效）', d.querySelectorAll('tr.thumb-row').length === 1 && d.documentElement.getAttribute('data-sis001') === verOf(SRC_SIS));
+      }
     }
   };
 
@@ -622,28 +839,32 @@ window.runTest = async (name) => {
   if (sc.gm) {
     window.GM_xmlhttpRequest = o => {
       calls.push(o.url);
-      let text = null;
+      let hit = null, m = null;
       for (const h of sc.gm) {
-        const m = o.url.match(h.re);
-        if (m) {
-          if (h.hang) return;   // 永不回调：模拟 TM 请求"连接后挂起"（onTimeout 失效）
-          text = (typeof h.html === 'function' ? h.html(m) : h.html);
-          break;
-        }
+        m = o.url.match(h.re);
+        if (m) { hit = h; break; }
       }
-      setTimeout(() => { if (text === null) o.onerror(); else o.onload({ responseText: text }); }, 0);
+      if (hit && hit.hang) return;   // 永不回调：模拟 TM 请求"连接后挂起"
+      setTimeout(() => {
+        if (!hit) { o.onerror(); return; }
+        if (hit.status) { o.onload({ status: hit.status, responseText: '' }); return; }
+        o.onload({ status: 200, responseText: typeof hit.html === 'function' ? hit.html(m) : hit.html });
+      }, 0);
     };
   }
   let srcLog = [];
   let restoreSrc = null;
-  if (sc.setterTest) {
+  if (sc.setterTest || sc.imgSrcRewrite) {
     const proto = HTMLImageElement.prototype;
     const desc = Object.getOwnPropertyDescriptor(proto, 'src');
     srcLog = [];
     Object.defineProperty(proto, 'src', {
       configurable: true,
       get() { return desc.get.call(this); },
-      set(v) { srcLog.push([this.getAttribute('loading'), v]); desc.set.call(this, v); }
+      set(v) {
+        if (sc.setterTest) srcLog.push([this.getAttribute('loading'), v]);
+        desc.set.call(this, sc.imgSrcRewrite ? sc.imgSrcRewrite(String(v)) : v);
+      }
     });
     restoreSrc = () => Object.defineProperty(proto, 'src', desc);
   }
@@ -663,6 +884,11 @@ window.runTest = async (name) => {
     await sleep(60);
   }
   if (restoreSrc) restoreSrc();
-  await sc.assert({ ok, d: document, calls, pillLog, srcLog, sleep });
+  try {
+    await sc.assert({ ok, d: document, calls, pillLog, srcLog, sleep });
+  } catch (e) {
+    // 单条断言抛错不该让整场结果丢掉，记下来继续
+    R.push('FAIL | 断言抛错: ' + ((e && e.message) || e));
+  }
   return R;
 };

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         探花
 // @namespace    http://thbt6.com/
-// @version      2.2
+// @version      2.3
 // @description  探花BT：列表页居中显示详情页预览大图 + 分辨率徽章 + 一键复制磁力 + 列表/详情页去广告
 // @author       Chevy Yang
 // @match        https://irf.522328.com/*
@@ -22,11 +22,11 @@
  *   分页是整页刷新（不是 SPA 路由），所以每翻一页脚本自然重跑一次。
  *
  * 【详情页】
- *   也已 SPA 化：服务端只回 ~3.5KB 空壳
+ *   是 SPA：服务端只回 ~3.5KB 空壳
  *     <div id="app"></div> + <script>var __data__ = {...}</script>
  *   图片由 /js/movie.js 的 render_template() 在浏览器端生成。
  *   GM_xmlhttpRequest 不执行页面 JS，拿不到 DOM，只能从空壳的
- *   __data__ 内联 JSON 里正则取字段（旧的 .img_item / base64 解码全部失效）。
+ *   __data__ 内联 JSON 里正则取字段。
  *   详情页还额外挂有一个正文内的广告图墙 DIV#icon-wrapper > DIV.partner-zone。
  *   注意正文里这些是【真内容】，不能碰：
  *     .video-infos / .video-description（发布时间/格式/大小/时长/分辨率/Hash）
@@ -230,8 +230,9 @@
                 url: task.url,
                 timeout: CONFIG.requestTimeout,
                 onload: res => {
-                    if (res.status && (res.status < 200 || res.status >= 400)) {
-                        finish(task.errorCallback, 'HTTP ' + res.status);
+                    // status 0 = 请求没打通；只有 2xx/3xx 才算拿到内容
+                    if (!res.status || res.status < 200 || res.status >= 400) {
+                        finish(task.errorCallback, res.status ? 'HTTP ' + res.status : '请求失败');
                     } else {
                         finish(task.callback, res.responseText || '');
                     }
@@ -255,7 +256,8 @@
 
         // "domain_image":"image.sohu-cdn.com" / "picture_dir":237591367564358
         const domM = html.match(/"domain_image"\s*:\s*"([^"]+)"/);
-        const dirM = html.match(/"picture_dir"\s*:\s*(\d+)/);
+        // "picture_dir":237591367564358（少数模板会写成字符串）
+        const dirM = html.match(/"picture_dir"\s*:\s*"?(\d+)"?/);
         if (domM && dirM) {
             out.imageUrl = 'https://' + domM[1] + '/capture/' + dirM[1] + '/' + CONFIG.imageName;
         }
@@ -286,7 +288,8 @@
         const span = document.createElement('span');
         span.className = CLASS.empty;
         span.textContent = text;
-        if (color) span.style.color = color;   // 默认色由 .tht-empty 的 CSS 提供
+        // .tht-empty 的 color 带 !important，内联样式必须同优先级才盖得住
+        if (color) span.style.setProperty('color', color, 'important');
         li.appendChild(span);
     }
 
@@ -303,11 +306,8 @@
 
     // ---------------- 复制磁力 ----------------
 
-    // 剪贴板写入：优先异步 API，非安全上下文/被拒时退回 textarea + execCommand
-    function copyText(text) {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-            return navigator.clipboard.writeText(text);
-        }
+    // 剪贴板写入：优先异步 API；非安全上下文或权限被拒时退回 textarea + execCommand
+    function legacyCopy(text) {
         return new Promise((resolve, reject) => {
             const ta = document.createElement('textarea');
             ta.value = text;
@@ -322,6 +322,13 @@
             ta.remove();
             if (ok) resolve(); else reject(new Error('复制失败'));
         });
+    }
+
+    function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            return navigator.clipboard.writeText(text).catch(() => legacyCopy(text));
+        }
+        return legacyCopy(text);
     }
 
     // 按钮插在分辨率徽章右边；没徽章（关了 showResolutionBadge 或无分辨率）就退回标题链接右边
@@ -476,7 +483,7 @@
             return;
         }
 
-        injectStyles();
+        removeAds();   // 列表可能还没渲染出来，广告先清掉
 
         const startedAt = Date.now();
 
@@ -485,7 +492,7 @@
             const items = findListItems();
 
             if (items.length > 0) {
-                removeAds();
+                injectStyles();   // 只在本页确实是列表页时才放宽布局
                 items.forEach(({ li, href }) => addPreviewToItem(li, href));
                 return;
             }

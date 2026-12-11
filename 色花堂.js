@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         色花堂
 // @namespace    http://98tang.com/
-// @version      5.36
-// @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期搬到标题下；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
+// @version      5.37
+// @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期搬到标题下；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
 // @grant        GM_xmlhttpRequest
@@ -12,11 +12,14 @@
 (function () {
   'use strict';
 
+  // 哨兵版本值，与元数据 @version 保持一致
+  const VERSION = '5.37';
+
   // ============================ 哨兵 ============================
 
-  // 防双注入：同版本已占位则退出；旧版本占位（值不同）不退出，改写哨兵接管
-  if (document.documentElement.getAttribute('data-sehua') === '5.36') return;
-  document.documentElement.setAttribute('data-sehua', '5.36');
+  // 防双注入：同版本已占位则退出；旧版本留下的哨兵不阻止新版接管
+  if (document.documentElement.getAttribute('data-sehua') === VERSION) return;
+  document.documentElement.setAttribute('data-sehua', VERSION);
 
   // ============================ 可调参数 ============================
 
@@ -67,8 +70,8 @@
   const SEARCH_PER_PAGE = 30;
 
   // 合并分页：两次抓页的最小间隔，以及单轮最多自动补抓几页。
-  // 12 页是实测定出来的：搜"探花"时 60 条原始结果只有 7 条能过默认过滤（命中率约 12%），
-  // 想补满一页 30 条得往上翻 9 页左右。间隔不能小于 5 秒 —— 实测 2 秒时抓 3 页就被原站限频
+  // 间隔必须 ≥5 秒：更短会被原站限频。12 页上限按默认过滤的命中率估——一页原站结果过滤后
+  // 往往只剩几条，要补满 30 条得连翻近十页
   const SEARCH_FILL_GAP = 5000;
   const SEARCH_FILL_MAX = 12;
 
@@ -82,19 +85,16 @@
   // 只释放配额，不判定成败：之后图迟到落地照常补结算，永不落地则一直显示"等待中"等用户介入
   const IMG_HOLD_TIMEOUT = 10000;
 
-  // 队列模式开关状态的 localStorage 键名（'0'=关闭，恢复旧的一次性全量加载）
+  // 队列模式开关状态的 localStorage 键名（'0'=关闭，改为一次性全量加载）
   const QUEUE_KEY = 'sehuaQueueMode';
 
   // ============================ 工具函数 ============================
 
-  // 判"这个地址不可能是图"，只认**明确的坏特征**，不做"没有扩展名就拒绝"。
-  // 两个来源：
+  // 判"这个地址不可能是图"，只认明确的坏特征，不做"没有扩展名就拒绝"：
   //   1. 站内装饰图：静态图标、用户头像、占位图
   //   2. 站内被截断的附件路径：/data/attachment/h 这种末段只有 1-2 个字符、没有文件名的残址
-  //      （真实附件名都是 forum/202610/17/172401p60httd033udmrqx.png 这种长串）
-  // 为什么不用扩展名白名单：白名单意味着"不认识的格式一律当坏图"，图床每出一个新格式
-  // （avif/jfif/heic/…）就得补一次，漏一个就把真图误判成占位、白跑一次详情页回捞；
-  // 而 query 里带扩展名的（/resize?url=/photo/x.jpg）和无扩展名的 CDN（/i/8899）永远补不进来
+  // 不按扩展名白名单判：图床每出一个新格式（avif/heic/…）就得补一次，而 query 里带扩展名的
+  // 地址（/resize?url=/photo/x.jpg）和无扩展名的 CDN（/i/8899）也会被误杀
   const isPlaceholder = url => {
     if (['static/image', 'uc_server', 'none.gif', 'thumb-ing'].some(m => url.includes(m))) return true;
     try { return /\/data\/attachment\/[^/.]{0,2}$/.test(new URL(url, location.href).pathname); } catch (e) { return true; }
@@ -103,7 +103,7 @@
   // val 为 null 时 new URL 会把它串成 "null" 并返回合法假地址，必须先挡
   const normalizeHttpUrl = val => { if (!val) return null; try { const u = new URL(val, location.href); return u.protocol.startsWith('http') ? u.href : null; } catch (e) { return null; } };
 
-  // 站点改版后卡片头 / 楼层头多了 <img class="user_avatar">，头像不是帖子图。
+  // 卡片头 / 楼层头有 <img class="user_avatar">，头像不是帖子图。
   // class 和地址特征两条都判：模板改类名时地址特征还兜得住，换头像 CDN 时 class 还兜得住
   const isAvatarUrl = url => /\/avatar\/|noavatar/i.test(url);
 
@@ -125,9 +125,9 @@
     document.head.insertAdjacentHTML('beforeend', `<style>${css}</style>`);
   };
 
-  // sessionStorage 在"禁用站点数据"、隐私模式等情况下，连 getItem 都会抛 SecurityError。
-  // searchBusyRetry 是 onDomReady 的前置步骤，那里抛一次错就足以让缩略图、去广告、详情页全部停摆，
-  // 所以本脚本所有 sessionStorage 访问都走这里，不再直接碰原生对象
+  // sessionStorage 在"禁用站点数据"、隐私模式等情况下连 getItem 都会抛 SecurityError。
+  // searchBusyRetry 是 onDomReady 的前置步骤，那里抛一次错就会让缩略图、去广告、详情页全部停摆，
+  // 所以所有 sessionStorage 访问都走这层包装
   const ss = {
     get: k => { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
     set: (k, v) => { try { sessionStorage.setItem(k, v); } catch (e) {} },
@@ -170,8 +170,7 @@
   // 调用方必须先确认"页面里没有结果条目"再调它 —— 成功页正文里也可能出现"等待 N 秒"字样
   function classifySearchFailure(res) {
     const text = res.text || '', headers = res.headers || '';
-    // status 0 = 请求根本没打通（超时 / 连接被拒 / DNS 失败）。这是网络问题，值得重试；
-    // 之前落到最后的兜底分支会被判成"不可重试"，一次抖动就让合并分页永久放弃
+    // status 0 = 请求根本没打通（超时 / 连接被拒 / DNS 失败），属于网络抖动，值得重试
     if (!res.status) return { retry: true, waitMs: 3000, msg: '请求原站失败（超时或连接中断）' };
     if (res.status === 429 || res.status === 408 || res.status >= 500) {
       const ra = (headers.match(/^retry-after:\s*(.+)$/im) || [])[1];
@@ -269,14 +268,11 @@
     });
   };
 
-  // 详情页抽图；null=被拦/超时（可重试），[]=帖子里没图（终态）
+  // 详情页抽图；null=被拦/超时（可重试），[]=帖子里没图（终态）。
+  // gmGet 带的是移动 UA，站点会返回**触屏模板**——它没有 .t_f / .pcb（PC 版容器），
+  // 正文图挂在 .plc（楼层）里，所以两套模板的选择器都要覆盖
   const fetchDetailImages = tid => (async () => {
     for (let i = 0; i < DETAIL_MAX_TRIES; i++) {
-      // 详情页抽图；null=被拦/超时（可重试），[]=帖子里没图（终态）。
-      // gmGet 带的是移动 UA，站点会返回**触屏模板**——它没有 .t_f / .pcb（PC 版容器），
-      // 正文图挂在 .plc（楼层）里，实测 3805180 上旧选择器只能命中 0 张、加 .plc 后能取到正文图。
-      // 真机验证：6 个帖子里 5 个确实无图（新旧选择器都返回 0，头像被 getRealSrc 过滤掉），
-      // 只有 3805180 有图但旧选择器漏了——所以这里必须同时覆盖两套模板
       const r = await gmGet(`https://${location.hostname}/forum.php?mod=viewthread&tid=${tid}`, text => {
         const urls = [];
         new DOMParser().parseFromString(text, 'text/html').querySelectorAll('.t_f img, .pcb img, .message img, .plc img').forEach(img => {
@@ -305,7 +301,7 @@
       if (!queue.length && timer) { clearInterval(timer); timer = null; }
     };
     const load = task => { queue.push(task); pump(); };
-    // 关闭队列时把剩余任务立即放行（不占池配额，等价旧的一次性全量加载）
+    // 关闭队列时把剩余任务立即放行（不占池配额）
     const flushAll = () => {
       if (timer) { clearInterval(timer); timer = null; }
       queue.splice(0).forEach(task => task(() => {}));
@@ -313,7 +309,7 @@
     return { load, flushAll };
   })();
 
-  // 列队模式：开=走加载池（对齐移动端节奏）；关=每张图立即发请求（旧行为）
+  // 列队与否只影响发请求的节奏：开=走加载池（对齐移动端），关=每张图立即发请求
   let queueEnabled = true;
 
   function setQueueMode(on) {
@@ -321,7 +317,7 @@
     if (!on) imgLoader.flushAll();
   }
 
-  // 列队模式开关：插在"新帖瀑布流"导航项（#mn_portal）右边。
+  // 队列模式开关：插在"新帖瀑布流"导航项（#mn_portal）右边。
   // queueEnabled 的初始化在 onDomReady 里无条件做——不能依赖本函数，否则没有导航项的页面上开关状态会失效
   function injectQueueSwitch() {
     const li = document.getElementById('mn_portal');
@@ -347,11 +343,9 @@
     const ep = pill.epoch;             // 绑定当前代际：翻页重置后这批图的迟到回调会被丢弃
     pill.add(1, ep);
     // settledHere = 这张图的最终状态已确定（成功或明确失败）。守卫放在分支之前，
-    // 保证 load 和 error 各来一次也只结算一次（{once:true} 只管单个监听器自删，
-    // 挡不住 load 成功后 src 又被改成坏址导致的第二次事件）。
+    // 保证 load 和 error 各来一次也只结算一次（load 成功后 src 又被改成坏址会触发第二次事件）。
     // 超时路径不置位——那时只是转入"等待中"，迟到落地还要靠 resolveUndecided 补结算
     let settledHere = false, timedOut = false;
-    const settle = failed => { pill.settle(failed, ep); };
     // 默认框即 4:3 横框（横图/方图加载前后不跳框）；只有竖图在加载完成后切 3:4 竖框（裁上下）
     const markOrientation = () => {
       const a = img.closest('a');
@@ -365,18 +359,18 @@
         if (settledHere) { release(); return; }
         settledHere = true;
         markOrientation();
-        if (timedOut) pill.resolveUndecided(true, ep); else settle(false);   // 迟到成功：补结算，不计失败
+        if (timedOut) pill.resolveUndecided(true, ep); else pill.settle(false, ep);   // 迟到成功：补结算，不计失败
         release();
       }, { once: true });
       img.addEventListener('error', () => {
         if (settledHere) { release(); return; }
         settledHere = true;
-        if (timedOut) pill.resolveUndecided(false, ep); else settle(true);   // 迟到明确失败：补结算 + 计失败
+        if (timedOut) pill.resolveUndecided(false, ep); else pill.settle(true, ep);   // 迟到明确失败：补结算 + 计失败
         release();
       }, { once: true });
       if (url) img.setAttribute('src', url);
       // 设 src（或接管直出图）后若图已完成（缓存命中），load 事件不会再触发，需同步结算
-      if (img.complete) { settledHere = true; if (img.naturalWidth > 0) { markOrientation(); settle(false); } else settle(true); release(); }
+      if (img.complete) { settledHere = true; if (img.naturalWidth > 0) markOrientation(); pill.settle(img.naturalWidth === 0, ep); release(); }
     };
     if (!url) start(null);
     else if (queueEnabled) imgLoader.load(start); else start(null);
@@ -457,7 +451,7 @@
     .sehua-pager .sehua-pager-state { color: #888; }
   `;
 
-  // 进度胶囊样式（沿用旧版式）
+  // 进度胶囊样式
   const PILL_CSS = `
     #sehua-progress { position: fixed; right: 14px; bottom: 14px; z-index: 99999; padding: 7px 14px; border-radius: 999px; background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 12px; line-height: 1.4; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); transition: opacity 0.3s ease; pointer-events: none; }
     #sehua-progress.sehua-done { background: rgba(35, 120, 60, 0.85); }
@@ -465,8 +459,7 @@
   `;
 
   // ============================ 加载进度胶囊 ============================
-  // 只统计脚本触发加载的图，原生 load/error 即结算，全部完成后延迟淡出。
-  // 不感知图床、不做请求调度：浏览器挂起的请求就如实显示 x/y
+  // 只统计脚本触发加载的图：原生 load/error 即结算，全部完成后延迟淡出
 
   const pill = {
     total: 0, settled: 0, failed: 0, undecided: 0, el: null, timer: null,
@@ -544,7 +537,11 @@
     hide() {
       const el = this.el; if (!el) return;
       el.style.opacity = '0';
-      setTimeout(() => { el.remove(); this.el = null; }, 400);   // 只摘节点不清计数：后续再注入图胶囊能重建
+      // 这 400ms 里若又有新图入账（add 会把 opacity 复原），就不能再把节点摘掉
+      setTimeout(() => {
+        if (this.el !== el || el.style.opacity !== '0') return;
+        el.remove(); this.el = null;
+      }, 400);   // 只摘节点不清计数：后续再注入图时胶囊能重建
     }
   };
 
@@ -693,12 +690,19 @@
     };
   }
 
+  // 能不能往后翻：本页已满才可以翻；刚好满一页时，只要原站还有下一页也允许
+  // （翻过去先空着，由自动补齐填满；否则"筛选后正好 30 条、原站还有货"会卡在第一页）
+  function canGoNext(st, matchedCount) {
+    const need = st.page * st.perPage;
+    return matchedCount > need || (matchedCount === need && !!st.nextUrl);
+  }
+
   function paintPager(st, ui) {
     if (!ui) return;
     const v = pagerView(st);
     ui.prev.disabled = st.page <= 1 || st.filling;
-    // 下一页必须有东西才让点：matched 要超过当前页末尾，否则翻过去是空白页
-    ui.next.disabled = st.filling || v.matched.length <= st.page * st.perPage;
+    // 下一页必须有东西才让点：matched 要够本页，或者原站还有下一页
+    ui.next.disabled = st.filling || !canGoNext(st, v.matched.length);
     // 只有正在请求时才禁用：nextUrl 一被清空就锁死的话，用户连重试都点不到
     ui.more.disabled = st.filling;
     ui.more.textContent = st.expired ? '重新搜索' : '继续补齐';
@@ -910,8 +914,8 @@
     if (st.filling) return;
     const before = st.page + delta;
     if (before < 1) return;
-    // 本页还没补满时不许往后翻，先让补齐跑完
-    if (delta > 0 && st.items.filter(it => it.matches).length < st.page * SEARCH_PER_PAGE) return;
+    // 本页还没满时不许往后翻，先让补齐跑完
+    if (delta > 0 && !canGoNext(st, st.items.filter(it => it.matches).length)) return;
     st.page = before;
     applyFilter();
     // 换页等于换一批内容：胶囊清零重算，只统计这一页的图。
@@ -981,8 +985,7 @@
     searchState.nextUrl = searchNextUrl(document);
     searchState.totalPages = searchTotalPages(document);
 
-    // 过滤开关找不到容器（.sttl 结构变了）不该拖累分页条和补齐 —— 两件事互不依赖，
-    // 之前这里 return 会让整套合并分页静默失效
+    // 过滤开关找不到容器（.sttl 结构变了）不该拖累分页条和补齐 —— 两件事互不依赖
     const bar = addForumSwitches();
     if (bar) bar.querySelectorAll('input').forEach(cb => cb.addEventListener('change', () => {
       searchState.page = 1;   // 换过滤条件回到第一页
@@ -1106,7 +1109,7 @@
     if (st.filling) return;
     const target = st.page + delta;
     if (target < 1) return;
-    if (delta > 0 && st.items.filter(it => it.matches).length < st.page * st.perPage) return;
+    if (delta > 0 && !canGoNext(st, st.items.filter(it => it.matches).length)) return;
     st.page = target;
     applyListFilter(st, guideUi);
     pill.reset();       // 换页等于换一批内容，胶囊清零重算
@@ -1126,7 +1129,7 @@
     removeUnused();
 
     document.querySelectorAll('.sehua-forum-switch, .sehua-pager').forEach(el => el.remove());
-    // 上次可能把「发新帖」按钮挪进了自己包的那层 flex 行：拆掉时把按钮放回原位，别越套越深
+    // 重跑时先拆掉上次包的 flex 行，并把「发新帖」按钮放回原位，避免越套越深
     document.querySelectorAll('.sehua-guide-toolbar').forEach(row => {
       const a = row.querySelector('a[href*="mod=misc"]');
       if (a && row.parentNode) row.parentNode.insertBefore(a, row);
@@ -1142,7 +1145,6 @@
 
     collectGuideItems();
     if (!st.items.length) return;
-    st.perPage = SEARCH_PER_PAGE;          // 跟检索页一致，固定 30 条一页（不再按首屏行数量）
     st.nextUrl = searchNextUrl(document);
     st.totalPages = searchTotalPages(document);
 
@@ -1185,7 +1187,7 @@
 
   // ============================ 搜索拦截重试 ============================
 
-  // 拦截页不再整页 reload（那是重新注入脚本、重跑缩略图队列），改成 fetch 当前 URL
+  // 拦截页不整页 reload（那会重新注入脚本、重跑缩略图队列），而是 fetch 当前 URL
   // 增量换掉结果区。失败原因走 classifySearchFailure：验证码/未登录直接提示不重试，
   // "等待 N 秒"按原站说的等，HTTP 5xx 看 Retry-After。计数存 sessionStorage 跨刷新累计
   const showBusyTip = text => {
@@ -1202,8 +1204,8 @@
     const t = setInterval(() => { left -= 1; if (left <= 0) { clearInterval(t); done(); } else paint(); }, 1000);
   });
 
-  // 彻底失败（或本来就不该重试）时的提示：必须能关掉。
-  // 之前只改文字不移除，一个 fixed + z-index:99999 的黑框会一直盖在页面正中央
+  // 彻底失败（或本来就不该重试）时的提示必须能关掉：
+  // 只改文字不移除的话，fixed + z-index:99999 的黑框会一直盖在页面正中
   const dismissTip = (tip, text) => {
     tip.textContent = text + '（点击关闭）';
     tip.style.cursor = 'pointer';
@@ -1232,7 +1234,7 @@
     if (!info.retry) {
       ss.del(BUSY_KEY);
       // 没命中任何拦截特征（正常无结果页）就直接放行，别弹框拦路
-      if (!info.msg || info.msg === '搜索结果页没有结果条目') return false;
+      if (info.msg === '搜索结果页没有结果条目') return false;
       dismissTip(showBusyTip(''), info.msg);
       return true;
     }
