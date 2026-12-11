@@ -221,7 +221,7 @@
                 if (settled) return;
                 settled = true;
                 activeRequests--;
-                try { fn(arg); } catch (e) { console.error('[探花缩略图]', e); }
+                try { fn(arg); } catch (e) {}
                 processQueue();
             };
 

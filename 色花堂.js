@@ -17,7 +17,7 @@
 
   // ============================ 哨兵 ============================
 
-  // 防双注入：同版本已占位则退出；旧版本留下的哨兵不阻止新版接管
+  // 防双注入：同版本已占位则退出；不同版本号不阻止新版接管
   if (document.documentElement.getAttribute('data-sehua') === VERSION) return;
   document.documentElement.setAttribute('data-sehua', VERSION);
 
@@ -42,8 +42,8 @@
   const MOBILE_MAX_TRIES = 2;
   const MOBILE_RETRY_DELAY = 1500;
 
-  // 列表页每页条数：PC 一页 30 条、移动版一页 20 条（站点实测，比例 3:2）。
-  // 两边同一个 page 号不是同一批帖子，所以取图前要按行号换算页码
+  // 列表页每页条数：PC 30 条、移动版 20 条；
+  // 两边同一 page 号不是同一批帖子，取图前按行号换算页码
   const PC_PER_PAGE = 30;
   const MOBILE_PER_PAGE = 20;
 
@@ -70,13 +70,12 @@
   const SEARCH_PER_PAGE = 30;
 
   // 合并分页：两次抓页的最小间隔，以及单轮最多自动补抓几页。
-  // 间隔必须 ≥5 秒：更短会被原站限频。12 页上限按默认过滤的命中率估——一页原站结果过滤后
-  // 往往只剩几条，要补满 30 条得连翻近十页
+  // 间隔必须 ≥5 秒，更短会被原站限频；单轮最多 12 页
   const SEARCH_FILL_GAP = 5000;
   const SEARCH_FILL_MAX = 12;
 
-  // 图片加载节奏（对齐移动版实测：最大在途 6 路，滚动浏览约 3-6 张/秒）。
-  // 与固定批间隔不同：令牌桶滚动发放、完成即抢下一张，不人为等整批
+  // 图片加载节奏：最大在途 6 路，每秒最多发起 4 张，首屏突发 6 张；
+  // 令牌桶滚动发放，完成即抢下一张，不等整批
   const IMG_INFLIGHT_MAX = 6;
   const IMG_START_PER_SEC = 4;
   const IMG_TOKEN_CAP = 6;
@@ -137,7 +136,7 @@
   // ============================ 网络请求 ============================
 
   // 带移动 UA 的 GET；被 safeid 挑战页拦下或解析抛错都返回 null。
-  // 实测必须带 Cookie: mobile=2 才能正确切到触屏模板，光改 UA 不够
+  // 需带 Cookie: mobile=2 才能切到触屏模板，仅改 UA 不够
   const gmGet = (url, parse) => new Promise(resolve => GM_xmlhttpRequest({
     url, timeout: REQUEST_TIMEOUT,
     headers: { 'User-Agent': MOBILE_UA, 'Cookie': 'mobile=2' },
@@ -333,18 +332,17 @@
   }
 
   // 让一张图计入胶囊并开始加载：建节点时立即计数（分母一次定型），
-  // 队列模式走加载池（对齐移动端节奏），关闭队列则立即发请求（旧行为）；
+  // 队列模式走加载池（对齐移动端节奏），关闭队列则立即发请求
   // url 为 null 表示图已由站点直出真址、脚本只接管计数与结算（不改 src，避免重发请求）
-  // 结算路径：load/error 正常结算；超时只释放池配额并转入"等待中"，等图迟到落地再补结算——
-  // 没有"超时两次判失败"的兜底，黑洞图会一直显示等待中，由用户刷新介入
+  // 结算路径：load/error 正常结算；超时只释放池配额并转入"等待中"，迟到落地后补结算；
+  // 黑洞图保持等待，由用户刷新
   function trackImage(img, url) {
     if (img.dataset.watched) return;   // 同一节点只计一次
     img.dataset.watched = '1';
     const ep = pill.epoch;             // 绑定当前代际：翻页重置后这批图的迟到回调会被丢弃
     pill.add(1, ep);
-    // settledHere = 这张图的最终状态已确定（成功或明确失败）。守卫放在分支之前，
-    // 保证 load 和 error 各来一次也只结算一次（load 成功后 src 又被改成坏址会触发第二次事件）。
-    // 超时路径不置位——那时只是转入"等待中"，迟到落地还要靠 resolveUndecided 补结算
+    // settledHere：这张图是否已结算。load/error 只结算一次，重复事件仅释放配额。
+    // 超时不置位：超时只转为"等待中"，迟到落地由 resolveUndecided 补结算。
     let settledHere = false, timedOut = false;
     // 默认框即 4:3 横框（横图/方图加载前后不跳框）；只有竖图在加载完成后切 3:4 竖框（裁上下）
     const markOrientation = () => {
@@ -386,7 +384,7 @@
 
   // DOM-API 构造缩略图容器——不能 innerHTML 拼 URL，图址含引号会破坏结构。
   // total=该帖图片总数（移动版角标值），有则右上角显示角标（对齐移动端语义）。
-  // img 保留移动端的 data-original / class 结构（站点 .lazy 无隐藏样式，实测安全）
+  // img 保留移动端的 data-original / class 结构；站点 .lazy 无隐藏样式
   function createThumbWrap(tid, urls, total) {
     const wrap = document.createElement('div');
     wrap.className = 'sehua-thumb';
@@ -484,10 +482,8 @@
       this.settled++; if (failed) this.failed++; this.render();
     },
 
-    // 超时只释放池配额，图仍在等待响应——记为"未决"，不算失败（失败只认明确的 error：404/拒绝/解码失败）：
-    // 胶囊不算完成、不淡出，文案显示"N 张等待中"，一直等到图真正落地或用户介入（刷新）。
-    // 不做"超时两次就判失败"的兜底——那会制造 settled 越界、迟到误清计时器、宽限不顺延三类 bug，
-    // 而且把"还在等"谎报成"失败了"。宁可让胶囊一直挂着等用户处理。
+    // 超时只释放池配额，图仍在等待：记为"未决"，不算失败（失败只认明确的 error：404/拒绝/解码失败）。
+    // 未决不计入完成、不触发淡出，文案显示"N 张等待中"，直到图落地或用户刷新。
     markUndecided(ep) {
       if (ep !== this.epoch) return;
       this.undecided++;
@@ -495,8 +491,7 @@
     },
 
     // 未决图迟到落地：补结算。lateOk=true 迟到成功（不计失败），false 迟到明确失败。
-    // 账上没有未决就直接返回：正常流程走不到这里，真走到了说明不变式已破（配对丢了），
-    // 这时再多记一个 settled 会让"成功+失败+等待"超过"共"，宁可不记账也不谎报
+    // 没有未决记录时直接返回，避免 settled 超过 total。
     resolveUndecided(lateOk, ep) {
       if (ep !== this.epoch) return;
       if (!this.undecided) return;
@@ -515,7 +510,7 @@
       if (this.el) { this.el.remove(); this.el = null; }
     },
 
-    // 四段固定文案：成功/等待/失败语义不变，中间态与终态不再切换分子含义
+    // 四段固定文案：成功、等待、失败语义固定，各段数字含义不随状态改变
     render() {
       if (!this.total) return;
       const el = this.mount(); if (!el) return;
@@ -951,7 +946,7 @@
   // 取图池核心：并发逐帖取详情图，注入 target 并计入胶囊
   async function runThumbPool(tasks) {
     let i = 0;
-    const ep = pill.epoch;   // 本批所属代际：翻页 pill.reset() 后它失效，旧任务不再注入/计入新页
+    const ep = pill.epoch;   // 本批所属代际：翻页 pill.reset() 后失效，上一页任务不再注入/计入新页
     await Promise.all(Array.from({ length: MAX_CONCURRENT }, async () => {
       while (i < tasks.length) {
         if (ep !== pill.epoch) break;   // 已翻页：整批作废，不再发新请求
@@ -983,7 +978,7 @@
     removeUnused();
     if (!document.querySelector('#threadlist li.pbw')) return;   // 空结果页直接退出
 
-    // 拦截重试换过 DOM 后会再进来一次：旧开关、旧分页条、旧状态都要重置
+    // 拦截重试换过 DOM 后会再进来一次：开关、分页条、状态都要重置
     document.querySelectorAll('.sehua-forum-switch, .sehua-pager').forEach(el => el.remove());
     searchUi = null;
     // URL 带 page 就说明上次读到这儿了，从这页接着读；fetched 单独归零，只用于限流保护
@@ -1195,8 +1190,8 @@
 
   // ============================ 搜索拦截重试 ============================
 
-  // 拦截页不整页 reload（那会重新注入脚本、重跑缩略图队列），而是 fetch 当前 URL
-  // 增量换掉结果区。失败原因走 classifySearchFailure：验证码/未登录直接提示不重试，
+  // 拦截页用 fetch 当前 URL 增量替换结果区，不整页 reload。
+  // 失败原因走 classifySearchFailure：验证码/未登录直接提示不重试，
   // "等待 N 秒"按原站说的等，HTTP 5xx 看 Retry-After。计数存 sessionStorage 跨刷新累计
   const showBusyTip = text => {
     const tip = document.body.appendChild(document.createElement('div'));

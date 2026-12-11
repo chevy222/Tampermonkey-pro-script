@@ -27,8 +27,7 @@
   // 进度胶囊全部结算后延迟多久淡出
   const PILL_HIDE_DELAY = 2500;
 
-  // 图片加载节奏：2048 图床无实测限流，取"温和节流"而非色花堂的保守值——
-  // 每秒最多发起 10 张、同时在途 ≤10、首屏允许 10 张突发（52 张约 5 秒派完）
+  // 图片加载节奏：每秒最多发起 10 张、同时在途 ≤10、首屏允许 10 张突发
   const IMG_INFLIGHT_MAX = 10;
   const IMG_START_PER_SEC = 10;
   const IMG_TOKEN_CAP = 10;
@@ -39,7 +38,7 @@
 
   // ============================ 哨兵 ============================
 
-  // 防双注入：同版本已占位则退出；旧版本留下的哨兵不阻止新版接管
+  // 防双注入：同版本已占位则退出；不同版本号不阻止新版接管
   if (document.documentElement.getAttribute('data-t2048') === VERSION) return;
   document.documentElement.setAttribute('data-t2048', VERSION);
 
@@ -111,9 +110,8 @@
     if (img.dataset.watched) return;   // 同一节点只计一次
     img.dataset.watched = '1';
     pill.add(1);
-    // settledHere = 这张图的最终状态已确定（成功或明确失败）。守卫放在分支之前，
-    // 保证 load 和 error 各来一次也只结算一次（load 成功后 src 又被改成坏址会触发第二次事件）。
-    // 超时路径不置位——那时只是转入"等待中"，迟到落地还要靠 resolveUndecided 补结算
+    // settledHere：这张图是否已结算。load/error 只结算一次，重复事件仅释放配额。
+    // 超时不置位：超时只转为"等待中"，迟到落地由 resolveUndecided 补结算。
     let settledHere = false, timedOut = false;
     const start = poolDone => {
       let released = false;
@@ -132,7 +130,7 @@
         release();
       }, { once: true });
       action();
-      // 触发后若图已完成（缓存命中/原本就加载完了），load 事件不会再触发，需同步结算
+      // 触发后若图已完成（缓存命中），load 不会再来，同步结算
       if (img.complete) { settledHere = true; pill.settle(img.naturalWidth === 0); release(); }
     };
     if (queueEnabled) imgLoader.load(start); else start(null);
@@ -204,16 +202,15 @@
 
     settle(failed) { this.settled++; if (failed) this.failed++; this.render(); },
 
-    // 超时只释放池配额，图仍在等响应——记为"未决"，不算失败（失败只认明确的 error：
-    // 404/连接被拒/解码失败）。胶囊不淡出，一直显示"等待 N"，等图真正落地或用户刷新。
-    // 不要把超时改判成失败：那会把"还在等"谎报成"失败了"
+    // 超时只释放池配额，图仍在等待：记为"未决"，不算失败（失败只认明确的 error：
+    // 404/连接被拒/解码失败）。胶囊不淡出，显示"等待 N"，直到图落地或用户刷新。
     markUndecided() {
       this.undecided++;
       this.render();
     },
 
     // 未决图迟到落地：补结算。lateOk=true 迟到成功（不计失败），false 迟到明确失败。
-    // 账上没有未决就返回：此时再记 settled 会让"成功+失败+等待"超过"共"
+    // 没有未决记录时直接返回，避免 settled 超过 total。
     resolveUndecided(lateOk) {
       if (!this.undecided) return;
       this.undecided--;
@@ -228,7 +225,7 @@
       const done = this.settled >= this.total && this.undecided === 0;
       el.classList.toggle('thumb-progress-done', done && !this.failed);
       el.classList.toggle('thumb-progress-partial', done && this.failed > 0);
-      // 四段固定文案：成功/等待/失败语义不变，中间态与终态不再切换分子含义
+      // 四段固定文案：成功、等待、失败语义固定，各段数字含义不随状态改变
       const parts = [`成功 ${this.settled - this.failed}`];
       if (this.undecided) parts.push(`等待 ${this.undecided}`);
       if (this.failed) parts.push(`失败 ${this.failed}`);
@@ -259,7 +256,7 @@
   // ============================ 检索页默认板块 ============================
 
   // 高级搜索面板的「所在版块」默认选中国内原创（fid=15）。
-  // 只在用户未做选择（值 all/空）时改一次；用户手动改选后脚本不再插手
+  // 只在值 all/空时改一次，用户手动改选后不干预
   function applyDefaultSearchBoard() {
     if (location.pathname.indexOf('/search.php') === -1) return;
     const panel = document.getElementById('advanced_search');

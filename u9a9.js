@@ -13,44 +13,42 @@
 
 /**
  * ============================================================
- * 站点结构（2026-10-24 实测，改代码前先读这段）
+ * 站点结构（改代码前先读这段）
  * ============================================================
  * 【列表页】
  *   table.torrent-list > tbody > tr
  *   第 2 个 td 里 a[href="/view/<type>/<hash>"] 是详情链接；
  *   整行 6 个 td（分类图标 / 标题 / 下载+磁力 / 大小 / 日期 / 广告）。
  *   分页是整页刷新（/?type=2&p=N），搜索也是同一张表（/?type=2&search=...），
- *   所以脚本每翻一页自然重跑一次，不需要观察器。
+ *   脚本每翻一页自然重跑一次，不需要观察器。
  *
  * 【详情页】
- *   div.img-container > img（张数 1 至数十张不等，实测单帖最多 31 张；
- *   首页多是 1-2 张，第二页起多图帖很常见）。src 是协议相对地址
- *   //i2.66img.pics/...，必须补 https:。图床允许站内 referer 直连
- *   （列表页实测能加载），所以缩略图不设 referrerPolicy，避免因缺 referer 被拒。
+ *   div.img-container > img（张数 1 至数十张不等）。src 是协议相对地址
+ *   //i2.66img.pics/...，必须补 https:。图床允许站内 referer 直连，
+ *   缩略图不设 referrerPolicy。
  *
  * 【图片加载】
  *   不用原生懒加载（img.loading='lazy'）：缩略图一进 DOM 就排队，
  *   由 token bucket 控节奏（每秒 10 张、在途 ≤10），滚不滚动都按同一节奏下。
- *   注意这里是"图片层"的队列，跟上面抓详情页 HTML 的队列是两套，互不相干。
+ *   这是图片层队列，与抓详情页 HTML 的队列互不相干。
  *
  * 【广告】
- *   全站推广链接都带 class="adclick"（点击统计标记），这是唯一可靠的判据，
- *   比记"第几个元素"强 —— 站点换顺序也不会误删地址告示。
- *   - 列表页两个 alert：第 1 个是地址发發页告示（无 adclick，保留），
- *     第 2 个「推薦AI短劇」整条都是广告（有 adclick，整条删）
+ *   全站推广链接都带 class="adclick"（点击统计标记），以此判定广告。
+ *   - 列表页两个 alert：第 1 个是地址发布页告示（无 adclick，保留），
+ *     第 2 个「推薦AI短劇」整条是广告（有 adclick，整条删）
  *   - 详情页：nav 推广 li、首尾 .row.ad 横幅、两整块 .panel-body.ad-m-text 侧栏、
  *     正文上方的 JuicyAds <ins data-width data-height>
- *   - JuicyAds 的 ins 可能和正文图同处一个 .row/.center：容器里只要还有正文图/列表/分页，
- *     就只摘 ins；容器里没有这些内容才整块删，避免把正文带走
+ *   - JuicyAds 的 ins 与正文图同处一个 .row/.center 时，容器里只要还有正文图/列表/分页，
+ *     就只摘 ins；没有这些内容才整块删
  *
  * 【角标语义】
- *   详情页图片多于 5 张时显示 "+N"（没搬过来的剩余张数）；
- *   不超过 5 张时显示总数（此时"剩余"是 0，严格显示 0 等于没有角标）。
+ *   详情页图片多于 5 张时显示 "+N"（未搬过来的剩余张数）；
+ *   不超过 5 张时显示总数。
  *
  * 【版式】
  *   1 张：居中占半行；2 张：各占一半铺满一行；3/4/5 张：各占 1/3、1/4、1/5。
- *   角标挂在 .u9-thumbs 容器上，不挂在最后一张图上 —— 单张图 404 会被 error
- *   摘掉，挂图上角标就跟着消失。右边距按张数算：多张贴整行右侧，1 张退到那半行图的右边缘。
+ *   角标挂在 .u9-thumbs 容器上，不挂最后一张图：单图 404 被摘掉时角标不会跟着消失。
+ *   右边距按张数算：多张贴整行右侧，1 张退到半行图的右边缘。
  * ============================================================
  */
 
@@ -59,7 +57,7 @@
 
   const VERSION = '1.9';
 
-  // 防双注入：同版本已占位则退出；旧版本留下的哨兵不阻止新版接管
+  // 防双注入：同版本已占位则退出；不同版本号不阻止新版接管
   if (document.documentElement.getAttribute('data-u9a9') === VERSION) return;
   document.documentElement.setAttribute('data-u9a9', VERSION);
 
@@ -99,7 +97,7 @@
       display: flex;
       flex-wrap: wrap;
       justify-content: center;    /* 1 张时居中；2 张及以上正好铺满 */
-      align-items: center;        /* 横竖混排时横图在行内上下居中。别改成 stretch：那会把 4:3 的横框拉成竖图高度 */
+      align-items: center;        /* 横竖混排时横图在行内上下居中 */
       gap: ${CFG.gap}px;
       width: 100%;
     }
@@ -115,9 +113,8 @@
       background: #e9ecef;
       text-decoration: none !important;
     }
-    /* 比例用伪元素的百分比 padding 撑，不用 aspect-ratio。
-       padding 百分比在所有浏览器都按包含块宽度算，Safari 上不会像
-       aspect-ratio + img height:100% 那样出现尺寸解析差异（实测表现为裁切偏一边）。 */
+    /* 比例用伪元素的百分比 padding 撑，不用 aspect-ratio：
+       padding 百分比按包含块宽度算，Safari 上不会出现尺寸解析差异。 */
     .u9-thumb::before {
       content: '';
       display: block;
@@ -262,8 +259,7 @@
 
   // ============================ 去广告 ============================
 
-  // 站点的推广链接全部挂着 class="adclick"（点击统计标记），以它为判据，
-  // 比记"第几个 alert"可靠得多 —— 站点调整顺序不会误删地址告示。
+  // 站点的推广链接都带 class="adclick"（点击统计标记），以此判定广告。
   function removeAds() {
     if (!CFG.removeAds) return;
 
