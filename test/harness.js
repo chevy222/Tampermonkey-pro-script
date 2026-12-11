@@ -34,6 +34,7 @@ window.runTest = async (name) => {
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=102">乙</a></div>' +
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=103">丙</a></div>' +
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=108">辛</a><img file=\'http://127.0.0.1:8765/no"pe.jpg\'></div>' +
+    '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=109">壬</a></div>' +
     '<div class="n5_htmk"><div class="zttpsl cl"><span class="zttpsz">22</span></div><a href="https://bhagq.4yl7j.com/viewthread.php?tid=105">戊</a><img file="http://127.0.0.1:8765/wide.svg"><img file="http://127.0.0.1:8765/tall.svg"><img file="http://127.0.0.1:8765/wide.svg?w2"><img file="http://127.0.0.1:8765/tall.svg?t2"><img file="http://127.0.0.1:8765/wide.svg?w3"><img file="http://127.0.0.1:8765/tall.svg?t3"></div>' +
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=106">己</a><img file="http://127.0.0.1:8765/img.gif?b=2"><img file="http://127.0.0.1:8765/img.gif?b=3"></div>' +
     '<div class="n5_htmk"><a href="https://bhagq.4yl7j.com/viewthread.php?tid=107">庚</a><img file="data/attachment/h"><img file="data/attachment/h"></div>' +
@@ -103,6 +104,7 @@ window.runTest = async (name) => {
         ok('置顶帖 103 不取图（版务公告不进缩略图）', !th103.querySelector('.sehua-thumb'));
         ok('108 含引号图址不破结构', !!th108 && th108.querySelectorAll('.sehua-thumb img').length === 1 && th108.querySelector('.sehua-thumb').children.length === 1);
         ok('108 引号图址被编码透传', (th108.querySelector('.sehua-thumb img').getAttribute('src') || '').indexOf('%22') !== -1);
+        ok('版务公告（类型标签，不在置顶表）不取图', !d.querySelector('#normalthread_109 .sehua-thumb'));
         const th107 = d.querySelector('#normalthread_107 th');
         ok('107 坏图卡片（无扩展名 data/attachment/h）走详情页回捞并注入真图', !!th107 && th107.querySelectorAll('.sehua-thumb img').length === 2 && /img\.gif/.test(th107.querySelector('.sehua-thumb img').getAttribute('src') || ''));
                 ok('帖子行 td 全部删除（单列化）', d.querySelectorAll('#threadlisttableid tbody[id^=normalthread_] td, #threadlisttableid tbody[id^=stickthread_] td').length === 0);
@@ -120,7 +122,7 @@ window.runTest = async (name) => {
         ok('宽屏+缩略图样式在页', [...d.querySelectorAll('style')].some(s => s.textContent.indexOf('.sehua-thumb') !== -1 && s.textContent.indexOf('table-layout: fixed') !== -1));
         ok('GM 共 4 次（映射 2 页 + 回捞 2：102/107；实际 ' + calls.length + '）', calls.length === 4);
         ok('映射 URL 带 mobile=2', /forum-95-1\.html\?mobile=2/.test(calls[0] || ''));
-        ok('回捞只针对有卡无图的帖子（不含置顶帖 103）', calls.some(u => /tid=102/.test(u)) && !calls.some(u => /tid=103/.test(u)));
+        ok('回捞只针对有卡无图的帖子（不含置顶帖 103、版务帖 109）', calls.some(u => /tid=102/.test(u)) && !calls.some(u => /tid=103/.test(u)) && !calls.some(u => /tid=109/.test(u)));
         ok('101 显示图片总数角标 7', (() => { const n = d.querySelector('#normalthread_101 .sehua-num'); return !!n && n.textContent === '7'; })());
         ok('102（无总数）不显示角标', !d.querySelector('#normalthread_102 .sehua-num'));
         ok('缩略图按方向选框（横图归 4:3 横框 cover）', (() => { const i = d.querySelector('#normalthread_101 .sehua-thumb img'); const a = i && i.closest('a'); return !!a && Math.abs(ratioOf(a) - 0.75) < 0.05 && getComputedStyle(i).objectFit === 'cover'; })());
@@ -420,7 +422,7 @@ window.runTest = async (name) => {
         ok('GM 共 4 次（2 页映射 + 2 回捞，无重复请求；实际 ' + calls.length + '）', calls.length === 4 && calls.some(u => /tid=102/.test(u)) && calls.some(u => /tid=107/.test(u)));
         ok('双跑不重复注入（仍 6 张）', total === 6);
         ok('双跑 td 仍为 0', d.querySelectorAll('#threadlisttableid tbody[id^=normalthread_] td, #threadlisttableid tbody[id^=stickthread_] td').length === 0);
-        ok('双跑日期不重复', d.querySelectorAll('.sehua-date').length === 5);
+        ok('双跑日期不重复', d.querySelectorAll('.sehua-date').length === 6);
       }
     },
     't2048-late-src': {

@@ -26,6 +26,7 @@ LIST_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>list</tit
 <tbody id="stickthread_103"><tr><th><a href="#">置顶帖标题</a></th><td class="by"><em class="xg1">2026-10-13 12:00</em></td><td>author</td><td>9</td></tr></tbody>
 <tbody id="normalthread_107"><tr><th><a href="#">技术交流帖（坏图卡片→回捞）</a></th><td class="by"><em class="xg1">2026-10-17 10:00</em></td><td>author</td><td>2</td></tr></tbody>
 <tbody id="normalthread_108"><tr><th><a href="#">引号图址帖</a></th><td class="by"><em class="xg1">2026-10-17 11:00</em></td><td>author</td><td>1</td></tr></tbody>
+<tbody id="normalthread_109"><tr><th><a href="forum.php?mod=forumdisplay&amp;fid=95&amp;filter=typeid&amp;typeid=662">版务</a> <a href="#">版务公告帖（类型标签）</a></th><td class="by"><em class="xg1">2026-10-18 09:00</em></td><td>author</td><td>1</td></tr></tbody>
 <tbody id="separatorline"><tr class="ts"><td>&nbsp;</td><th>&nbsp;</th><td>&nbsp;</td></tr><tr class="thhead"><td></td><th>版块</th><td>作者</td><td>回复</td><td>最后发表</td></tr></tbody>
 <tbody><tr><td colspan="3"><div class="show-text2"><a href="forum.php?mod=guide&amp;view=new">点击查看今日新帖</a></div></td></tr></tbody>
 </table>
