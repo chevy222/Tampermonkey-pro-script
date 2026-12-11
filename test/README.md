@@ -64,6 +64,15 @@ python test/server.py
 `harness.js` 会自动 fetch 并 eval 仓库里的真实脚本源码，所以断言跑的是当前代码，不是副本。
 场景里的 `wait` 是断言前的观察窗口，慢图场景要等 13–38 秒，不是卡住了。
 
+也可以在浏览器里直接打开（任意页面加 `?run=场景名`）：
+
+```
+http://127.0.0.1:8765/forum-95-1.html?run=sehua-list
+```
+
+页面底部会渲染逐条结果，标签页标题显示 `场景名 | PASS n / FAIL n`。这条路径不需要 CDP/Puppeteer，
+内置浏览器、手机浏览器都能用。
+
 ## 场景
 
 **色花堂**：`sehua-list`、`sehua-layout`、`sehua-detail`、`sehua-detail-preloaded`、

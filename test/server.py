@@ -3,13 +3,14 @@
 
 用法：python test/server.py   然后在浏览器里打开 http://127.0.0.1:8765/forum-95-1.html
 """
-import http.server, socketserver, urllib.parse, os, base64
+import http.server, socketserver, urllib.parse, os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)      # 仓库根（脚本所在目录的上一级）
 PORT = 8765
 IMG_URL = 'http://127.0.0.1:%d/img.gif' % PORT
-IMG_BYTES = base64.b64decode('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==')
+# 列表/详情缩略图用的假图：160x90 的彩色块，方便在浏览器里肉眼确认"图真的出来了"
+PHOTO_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#3aa0a0"/><rect x="8" y="8" width="144" height="74" fill="#8fd6d6"/></svg>'
 WIDE_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#c33"/></svg>'
 TALL_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"><rect width="90" height="160" fill="#36c"/></svg>'
 
@@ -42,12 +43,12 @@ DETAIL_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>thread<
 <div class="wp"><div id="ct"><div id="postlist">
 <div class="pls"><div class="favatar"><img src="uc_server/avatar.php?uid=1"></div></div>
 <div class="pcb">
-<div class="t_f"><ignore_js_op><img class="zoom" file="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" src="thumb-ing.gif"></ignore_js_op></div>
-<div class="message"><img file="data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==" src=""></div>
+<div class="t_f"><ignore_js_op><img class="zoom" file="__IMG__?d0" src="thumb-ing.gif"></ignore_js_op></div>
+<div class="message"><img file="__IMG__?d1" src=""></div>
 <div class="message"><img file="" src="none.gif"></div>
 <div><img src="static/image/icon.png"></div>
 <div style="width:100%;background:url(loading.gif) no-repeat center;">loading</div>
-</div></div></div></div></body></html>"""
+</div></div></div></div></body></html>""".replace('__IMG__', IMG_URL)
 
 LATE_SUCCESS_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>thread</title></head><body>
 <div class="wp"><div id="ct"><div id="postlist">
@@ -268,6 +269,30 @@ SIS_DETAIL_202 = """<html><body><table id="pid9002"><tbody><tr><td><div id="post
 <img src="/images/icon.gif"><img src="static/image/common/online.gif">
 </div></td></tr></tbody></table></body></html>"""
 
+# 页面内自跑 harness：任意页面加 ?run=<场景名> 即可在浏览器里直接看断言结果，
+# 不依赖 CDP/Puppeteer 之类的 evaluate 能力（内置浏览器只有点击/截图，没有执行 JS 的入口）。
+RUN_BLOCK = """
+<script src="/harness.js"></script>
+<script>
+window.addEventListener('load', function () {
+  var name = new URLSearchParams(location.search).get('run');
+  if (!name) return;
+  window.runTest(name).then(function (r) {
+    var pass = r.filter(function (x) { return x.indexOf('PASS') === 0; }).length;
+    var fail = r.filter(function (x) { return x.indexOf('FAIL') === 0; }).length;
+    var pre = document.createElement('pre');
+    pre.id = 'test-result';
+    pre.style.cssText = 'margin:16px 8px;padding:8px;background:#fff;color:#111;font:12px/1.5 monospace;border:2px solid #333;white-space:pre-wrap;word-break:break-all;';
+    pre.textContent = r.join('\\n');
+    document.body.appendChild(pre);
+    document.title = name + ' | PASS ' + pass + ' / FAIL ' + fail;
+  }, function (e) {
+    document.title = name + ' | ERROR ' + (e && e.message);
+  });
+});
+</script>
+"""
+
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
@@ -338,15 +363,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         elif path == '/sis.js':
             body = open(os.path.join(REPO, 'sis001.js'), encoding='utf-8').read().encode('utf-8')
             return self._send(body, 'text/javascript; charset=utf-8')
-        elif path == '/img.gif' or path == '/img.jpg':
-            return self._send(IMG_BYTES, 'image/gif')
+        elif path in ('/img.gif', '/img.jpg', '/i/8899'):
+            return self._send(PHOTO_SVG, 'image/svg+xml')
         elif path.startswith('/capture/'):
             # 探花预览图：地址固定拼 https://{domain_image}/capture/{dir}/t4.jpg，
             # harness 会把 https://127.0.0.1 改写成 http，这里按目录返回横/竖两种图
             return self._send(TALL_SVG if '/222/' in path else WIDE_SVG, 'image/svg+xml')
-        elif path == '/i/8899':
-            # 无扩展名的 CDN 路径（验证不会被 isPlaceholder 误判成坏图）
-            return self._send(IMG_BYTES, 'image/gif')
         elif path == '/wide.svg':
             return self._send(b'<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="#c33"/></svg>', 'image/svg+xml')
         elif path == '/tall.svg':
@@ -354,29 +376,31 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         elif path == '/slow.gif':
             import time
             time.sleep(0.4)
-            return self._send(IMG_BYTES, 'image/gif')
+            return self._send(PHOTO_SVG, 'image/svg+xml')
         elif path == '/slow11.gif':
             # 迟到的成功：超过 IMG_HOLD_TIMEOUT(10s) 才加载完，用于验证 correctFailed
             import time
             time.sleep(11.2)
-            return self._send(IMG_BYTES, 'image/gif')
+            return self._send(PHOTO_SVG, 'image/svg+xml')
         elif path == '/slow13.gif':
             # 更迟的成功：跨过"10s 超时 + 2.5s 淡出"之后才回来，验证计数与可见性解耦
             import time
             time.sleep(13.2)
-            return self._send(IMG_BYTES, 'image/gif')
+            return self._send(PHOTO_SVG, 'image/svg+xml')
         elif path == '/never.gif':
             # 黑洞图：连接建立后永不返回数据（不 load 也不 error）。用于验证"没有兜底判死"——
             # 它应一直显示在"等待中"，由用户刷新介入。挂 60 秒，覆盖整个测试窗口。
             import time
             time.sleep(60)
-            return self._send(IMG_BYTES, 'image/gif')
+            return self._send(PHOTO_SVG, 'image/svg+xml')
         elif path == '/harness.js':
             body = open(os.path.join(HERE, 'harness.js'), encoding='utf-8').read().encode('utf-8')
             return self._send(body, 'text/javascript; charset=utf-8')
         else:
             self.send_error(404)
             return
+        if q.get('run'):
+            html = html.replace('</body>', RUN_BLOCK + '</body>')
         self._send(html.encode('utf-8'), 'text/html; charset=utf-8')
 
     def _send(self, body, ctype, code=200):

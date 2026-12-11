@@ -408,7 +408,11 @@
       trackImage(img, u);   // 计数立即定型 + src 由加载池按移动端节奏设置
     });
     if (total > urls.length) {
-      wrap.appendChild(Object.assign(document.createElement('span'), { className: 'sehua-num', textContent: total }));
+      const num = Object.assign(document.createElement('span'), { className: 'sehua-num', textContent: total });
+      // 单图只占半行且居中，角标要跟着图走（容器右侧退 25% 才是那张图的右边缘）；
+      // 多图时整行铺满，贴容器右侧即可
+      if (urls.length <= 1) num.style.right = 'calc(25% + 8px)';
+      wrap.appendChild(num);
     }
     return wrap;
   }
@@ -437,7 +441,7 @@
     .sehua-thumb > a.sehua-port:before { padding-top: 133.3333%; }
     .sehua-thumb img { position: absolute; top: 0; left: 0; width: 100% !important; height: 100% !important; object-fit: cover; object-position: center; display: block; }
     .sehua-num { position: absolute; right: 8px; top: 8px; z-index: 1; padding: 0 6px; height: 18px; line-height: 18px; font-size: 11px; color: #fff; background: rgba(0, 0, 0, 0.55); border-radius: 3px; pointer-events: none; }
-    .sehua-date { display: inline-block; margin: 4px 0 0 8px; font-size: 12px; color: #999; }
+    .sehua-date { display: block; margin: 4px 0 0; font-size: 12px; color: #999; }
   `;
 
   // 检索页宽屏单列：结果列表整列撑满

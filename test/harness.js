@@ -283,8 +283,8 @@ window.runTest = async (name) => {
         const icon = [...d.querySelectorAll('#postlist img')].find(i => (i.getAttribute('src') || '').indexOf('static/image') !== -1);
         const avatar = [...d.querySelectorAll('#postlist img')].find(i => (i.getAttribute('src') || '').indexOf('uc_server') !== -1);
         const empty = d.querySelectorAll('#postlist .message img')[1];
-        ok('占位图换真址', (zoom.getAttribute('src') || '').indexOf('data:') === 0);
-        ok('空 src 换真址', (msg.getAttribute('src') || '').indexOf('data:') === 0);
+        ok('占位图换真址', (zoom.getAttribute('src') || '').indexOf('127.0.0.1') !== -1);
+        ok('空 src 换真址', (msg.getAttribute('src') || '').indexOf('127.0.0.1') !== -1);
         ok('lazyloaded 标记', zoom.getAttribute('lazyloaded') === 'true' && msg.getAttribute('lazyloaded') === 'true');
         ok('站内图标不动', !!icon && icon.getAttribute('src').indexOf('static/image') !== -1);
         ok('头像不动', !!avatar && avatar.getAttribute('src').indexOf('uc_server') !== -1);
