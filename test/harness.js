@@ -107,7 +107,7 @@ window.runTest = async (name) => {
         ok('107 坏图卡片（无扩展名 data/attachment/h）走详情页回捞并注入真图', !!th107 && th107.querySelectorAll('.sehua-thumb img').length === 2 && /img\.gif/.test(th107.querySelector('.sehua-thumb img').getAttribute('src') || ''));
                 ok('帖子行 td 全部删除（单列化）', d.querySelectorAll('#threadlisttableid tbody[id^=normalthread_] td, #threadlisttableid tbody[id^=stickthread_] td').length === 0);
         const em = d.querySelector('#normalthread_101 .sehua-date em');
-        ok('日期搬入标题下', !!em);
+        ok('日期并入标题行', !!em);
         ok('em 原类名保留', !!em && em.className === 'xg1');
         ok('外层 span 担纲样式', !!em && em.parentElement.className === 'sehua-date');
         ok('#autopbn 浮动翻页按钮随广告清除', !d.getElementById('autopbn'));

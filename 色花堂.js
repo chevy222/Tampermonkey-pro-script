@@ -2,7 +2,7 @@
 // @name         色花堂
 // @namespace    http://98tang.com/
 // @version      5.37
-// @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期搬到标题下；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
+// @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期并到标题行右侧；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
 // @grant        GM_xmlhttpRequest
@@ -441,7 +441,7 @@
     .sehua-thumb > a.sehua-port:before { padding-top: 133.3333%; }
     .sehua-thumb img { position: absolute; top: 0; left: 0; width: 100% !important; height: 100% !important; object-fit: cover; object-position: center; display: block; }
     .sehua-num { position: absolute; right: 8px; top: 8px; z-index: 1; padding: 0 6px; height: 18px; line-height: 18px; font-size: 11px; color: #fff; background: rgba(0, 0, 0, 0.55); border-radius: 3px; pointer-events: none; }
-    .sehua-date { display: block; margin: 4px 0 0; font-size: 12px; color: #999; }
+    .sehua-date { display: inline-block; margin: 4px 0 0 8px; font-size: 12px; color: #999; }
   `;
 
   // 检索页宽屏单列：结果列表整列撑满
@@ -571,7 +571,7 @@
 
   // ============================ 列表页 ============================
 
-  // 发帖日期搬到标题下：外层 span 担纲样式，em 原类名保留
+  // 发帖日期并到标题行（标题右侧）：外层 span 担纲样式，em 原类名保留
   function relocateDate(tr, th) {
     const em = tr.querySelector('td.by em');
     if (!em) return;
@@ -597,7 +597,7 @@
     addStyle(THUMB_CSS + PILL_CSS + ' #threadlisttableid { table-layout: fixed !important; width: 100% !important; } #threadlisttableid th { width: 100% !important; padding-right: 12px; }');
     removeUnused();   // 顺带清掉 #autopbn 浮动翻页按钮（见函数注释）
 
-    // 先把行规整好（日期搬到标题下、单列化），顺手记下本页普通帖的 tid 顺序。
+    // 先把行规整好（日期并入标题行、单列化），顺手记下本页普通帖的 tid 顺序。
     // 置顶帖只做排版整理，不进取图名单：它们不占每页 30/20 条的名额，
     // 也不该为它们发详情页回捞 —— 版务公告本来就没图
     const pageTids = [], threadTh = new Map(), stickyTids = new Set();
