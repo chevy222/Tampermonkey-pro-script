@@ -57,8 +57,9 @@
   // 进度胶囊全部结算后延迟多久淡出
   const PILL_HIDE_DELAY = 2500;
 
-  // 检索页默认隐藏的栏目（同时是过滤开关的栏目清单）
-  const BLOCK_FORUMS = ['求片问答悬赏区', '资源出售区', 'AI专区', '国产自拍', 'TXT小说下载'];
+  // 检索页默认隐藏的栏目（同时是过滤开关的栏目清单）。
+  // 名字必须和页面上板块链接的 textContent 完全一致（过滤是精确匹配），改名前先核对站点
+  const BLOCK_FORUMS = ['求片问答悬赏区', '资源出售区', 'AI专区', '国产自拍', 'TXT小说下载', 'VR视频区', '激情都市'];
 
   // 过滤开关状态的 localStorage 键名
   const FILTER_KEY = 'sehuaFilterState';
