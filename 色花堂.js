@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         色花堂
 // @namespace    http://98tang.com/
-// @version      5.38
-// @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期并到标题行右侧；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
+// @version      5.39
+// @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期并到标题行右侧；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；排行榜页宽屏适配 + 列表内注入详情页缩略图（首页两栏列表与"更多"表格两种版式共用，版块排行无帖子链接自动跳过）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
 // @grant        GM_xmlhttpRequest
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致
-  const VERSION = '5.38';
+  const VERSION = '5.39';
 
   // ============================ 哨兵 ============================
 
@@ -451,6 +451,25 @@
     .sehua-pager button { padding: 3px 12px; border: 1px solid #ccc; background: #fff; border-radius: 3px; cursor: pointer; font-size: 12px; color: #333; }
     .sehua-pager button:disabled { opacity: .45; cursor: not-allowed; }
     .sehua-pager .sehua-pager-state { color: #888; }
+  `;
+
+  // 排行榜页宽屏：侧栏(.appl)留固定宽，主区(.mn)吃掉剩余全部宽度。
+  // 原站 .ct2_a .mn 是 float:right;width:800px 的定宽版式，宽屏下右边一大片空白；
+  // 改成 flex 两栏后主区自动撑满，版块排行页（type=forum）没有帖子链接，不注入图但同样受益。
+  // .ct2_a 在"首页"挂在 #ct 上、在"更多"页是独立 div（无 id），所以不能只靠 WIDE_CSS 的 #ct 规则
+  const RANK_CSS = `
+    .ct2_a { display: flex !important; align-items: flex-start; gap: 10px; width: 100% !important; box-sizing: border-box !important; }
+    .ct2_a .mn { flex: 1 1 auto; min-width: 0; float: none !important; width: auto !important; margin-right: 0 !important; }
+    /* 原站是 .appl 左浮动 + .mn 右浮动，视觉上侧栏在左；DOM 里 .mn 在前，
+       改 flex 后默认会变成"主区在左、侧栏在右"，用 order 还原原站的左右关系 */
+    .ct2_a .appl { flex: 0 0 auto; float: none !important; order: -1; }
+    /* 首页的两栏列表（.xl2 li 是 float:left;width:50%;height:1.5em;overflow:hidden）改单列：
+       去掉中间竖线背景与定高，否则注入的缩略图会被 1.5em 的高度裁掉 */
+    .xl2 { background: none !important; }
+    .xl2 li, .xl2 li.xl2_r { float: none !important; width: 100% !important; height: auto !important; overflow: visible !important; margin: 0 !important; padding: 6px 0 !important; border-bottom: 1px dashed #CDCDCD; }
+    .xl2 li:last-child { border-bottom: none; }
+    /* 作者名是 float:right 的 em，缩略图容器要 clear 掉，否则会被挤到右边一列 */
+    .xl2 li .sehua-thumb { clear: both; }
   `;
 
   // 进度胶囊样式
@@ -1188,6 +1207,44 @@
     loadListThumbs(st);
   }
 
+  // ============================ 排行榜页 ============================
+  // misc.php?mod=ranklist 有两种版式，取图逻辑完全一样，只是"条目在哪、图往哪塞"不同：
+  //   首页（全部）：.mn .bm_c > ul.xl2 > li，每条 = <em>作者</em> + <a href="thread-TID-1-1.html">标题</a>
+  //   更多页（type=thread）：.mn .tl table > tr，每行 = td.icn 名次 + th 标题 + td.frm 版块 + td.by 作者
+  // 版块排行（type=forum）整行只有 forum-N 链接、取不到 tid，自然收不到任务，不注入图。
+  // 取图本身直接复用检索页/导读页那套：runThumbPool（并发池 + 胶囊 + 翻页代际）+
+  // fetchDetailImages（详情页取图）+ createThumbWrap（缩略图 DOM），不另起一套
+
+  function collectRankItems() {
+    const tasks = [], seen = new Set();
+    const push = (a, target) => {
+      const tid = ((a.getAttribute('href') || '').match(/thread-(\d+)-/) || [])[1];
+      if (!tid || seen.has(tid) || !target) return;
+      seen.add(tid);
+      tasks.push({ tid, target });
+    };
+    // 首页两栏列表：整条 li 当容器（图挂在作者/标题下面）
+    document.querySelectorAll('.mn .bm_c ul.xl li').forEach(li => {
+      const a = li.querySelector('a[href*="thread-"]');
+      if (a) push(a, li);
+    });
+    // 更多页表格：图挂标题格 th，与列表页（#threadlisttableid th）同一处
+    document.querySelectorAll('.mn .tl tr').forEach(tr => {
+      const th = tr.querySelector('th');
+      const a = th && th.querySelector('a[href*="thread-"]');
+      if (a) push(a, th);
+    });
+    return tasks;
+  }
+
+  function ranklistPageMain() {
+    addStyle(THUMB_CSS + RANK_CSS + PILL_CSS + ' div.sehua-loading { color:#999; font-size:12px; text-align:center; padding:8px; }');
+    removeUnused();   // 排行榜页没有 #threadlisttableid，这里的选择器全部落空，只做兜底清理
+    const tasks = collectRankItems();
+    if (!tasks.length) return;   // 版块排行 / 空榜单：宽屏样式已生效，不需要取图
+    runThumbPool(tasks);
+  }
+
   // ============================ 搜索拦截重试 ============================
 
   // 拦截页用 fetch 当前 URL 增量替换结果区，不整页 reload。
@@ -1278,6 +1335,7 @@
     if (location.pathname.includes('/search.php')) searchPageMain();
     else if (location.search.includes('mod=guide')) guidePageMain();   // 导读页：表格一行一帖
     else if (location.pathname.includes('/thread-') || location.search.includes('mod=viewthread')) detailPageMain();
+    else if (location.search.includes('mod=ranklist')) ranklistPageMain();   // 排行榜：首页两栏 + 更多页表格两种版式
     else if (location.pathname.includes('/forum.php') && !location.search) { addStyle(WIDE_CSS); removeUnused(); }
     else listPageMain();
   }
