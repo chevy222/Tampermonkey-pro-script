@@ -119,6 +119,8 @@ SEARCH_RESULT_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>
 <li class="pbw" id="thread201"><a href="forum-201-1.html">求片问答悬赏区</a> 标题甲</li>
 <li class="pbw" id="thread202"><a href="forum-202-1.html">普通讨论区</a> 标题乙</li>
 <li class="pbw" id="thread203"><a href="forum-203-1.html">AI专区</a> 标题丙</li>
+<li class="pbw" id="thread204"><a href="forum-204-1.html">VR视频区</a> 标题丁</li>
+<li class="pbw" id="thread205"><a href="forum-205-1.html">激情都市</a> 标题戊</li>
 </ul></div>
 </div></div></body></html>"""
 
@@ -140,12 +142,201 @@ GUIDE_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>guide</t
 <table id="threadlisttableid">
 <tbody id="normalthread_601"><tr><th><a href="forum-202-1.html">普通讨论区</a> <a href="thread-601-1-1.html">导读帖甲</a></th><td>2026-10-20</td><td>1</td></tr></tbody>
 <tbody id="normalthread_602"><tr><th><a href="forum-201-1.html">求片问答悬赏区</a> <a href="thread-602-1-1.html">导读帖乙</a></th><td>2026-10-20</td><td>2</td></tr></tbody>
+<tbody id="normalthread_603"><tr><th><a href="forum-204-1.html">VR视频区</a> <a href="thread-603-1-1.html">导读帖丙</a></th><td>2026-10-20</td><td>3</td></tr></tbody>
+<tbody id="normalthread_604"><tr><th><a href="forum-205-1.html">激情都市</a> <a href="thread-604-1-1.html">导读帖丁</a></th><td>2026-10-20</td><td>4</td></tr></tbody>
 </table>
 <div class="pg"><a href="forum.php?mod=guide&amp;view=new&amp;page=2" class="nxt">下一页</a></div>
 </div></div></body></html>"""
 
 SEARCH_COOLDOWN_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>cooldown</title></head><body>
 <div class="wp"><div id="ct"><div class="alert_error">搜索过于频繁，21:00-01:30限制搜索间隔120秒。</div></div></div></body></html>"""
+
+# ==================== 色花堂排行榜罐装页 ====================
+# 结构照真实站点抓取结果还原（misc.php?mod=ranklist），三处细节必须保真，否则测不出真问题：
+#   1. 首页的 .ct2_a 挂在 #ct 上，"更多"页的 .ct2_a 是独立 div（没有 id="ct"）——
+#      只靠 WIDE_CSS 的 #ct 规则会让"更多"页宽屏完全失效
+#   2. 首页列表是 ul.xl.xl2 > li（两栏 + 1.5em 定高），注入缩略图前必须解除定高
+#   3. 更多页表格是 table-layout:fixed，表头 tr.th 的列数决定正文列数，
+#      只删正文不删表头会导致整表错位
+#
+# SITE_CSS 是从站点 style_1_common.css / style_1_misc_ranklist.css 摘出的、会影响这三页版式的规则。
+# 必须带上：不带的话"标题格吃满整行""竖线已去掉"这些断言全部恒真，
+# 脚本只要不覆盖站点 CSS 也能通过 —— 尤其 .tl .icn{width:25px} 缺失时，
+# table-layout:fixed 会让 名次列/标题格 50-50 平分，缩略图只占右半边（实测踩过这个坑）
+SITE_CSS = """
+<style>
+.wp { margin:0 auto; width:960px; }
+.mn { overflow:hidden; }
+.ct2_a { border:1px solid #CCC; background-image:linear-gradient(0deg,#E8F0F7,#E8F0F7); }
+.ct2_a .mn { float:right; display:inline; margin-right:10px; padding-top:10px; width:800px; }
+.appl { float:left; overflow:hidden; margin-bottom:10px; padding:6px 10px; width:117px; }
+.bm { margin-right:10px; border:1px solid #CDCDCD; background:#FFF; }
+.bm_c { padding:10px; }
+.bm_h { padding:0 10px; height:31px; border-bottom:1px solid #C2D5E3; background:#F2F2F2; line-height:31px; }
+.xl { line-height:21px; }
+.xl li { list-style:none; margin:2px 0; }
+.xl em { float:right; padding-left:5px; }
+.xl em, .xl em a { color:#999; }
+.xl2 { background:url(/static/image/common/vline.png) repeat-y 50% 0; }
+.xl2 li { float:left; margin:2px 0; padding:0; width:50%; height:1.5em; overflow:hidden; }
+.tl table { width:100%; table-layout:fixed; border-collapse:separate; }
+.tl th, .tl td { padding:5px 0; border-bottom:1px solid #C2D5E3; }
+.tl th, .tl td.fn { padding-right:1.5em; }
+.tl .icn { padding-left:5px; width:25px; text-align:left; }
+.tl .frm { width:150px; }
+.tl .by { width:105px; line-height:14px; }
+.tl cite { display:block; }
+.tl td em { font-size:11px; color:#999; }
+.tl tr:hover th, .tl tr:hover td { background-color:#F2F2F2; }
+.ranks { display:block; width:16px; height:16px; line-height:16px; text-align:center; color:#FFF; background:#A0C8EA; border-radius:8px; }
+</style>
+"""
+
+RANK_HOME_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>ranklist</title>__SITE_CSS__</head><body>
+<div id="wp" class="wp">
+<div id="ct" class="ct2_a wp cl">
+<div class="mn">
+<div class="bm">
+<div class="bm_h cl"><span class="y xi2"><a href="misc.php?mod=ranklist&amp;type=thread&amp;view=replies&amp;orderby=thisweek">更多&rsaquo;</a></span><h2>帖子排行</h2></div>
+<div class="bm_c">
+<ul class="xl xl2 cl"><li>
+<em><a href="space-uid-560265.html" target="_blank">vepper329</a></em>
+&middot; <a href="thread-701-1-1.html" target="_blank">排行帖甲</a>
+</li>
+<li class="xl2_r">
+<em><a href="space-uid-505565.html" target="_blank">超级大炮001</a></em>
+&middot; <a href="thread-702-1-1.html" target="_blank">排行帖乙</a>
+</li>
+<li>
+<em><a href="space-uid-586656.html" target="_blank">sUper</a></em>
+&middot; <a href="thread-703-1-1.html" target="_blank">排行帖丙</a>
+</li>
+<li class="xl2_r">
+<em><a href="space-uid-627731.html" target="_blank">堂妹</a></em>
+&middot; <a href="thread-704-1-1.html" target="_blank">排行帖丁</a>
+</li>
+<li>
+<em><a href="space-uid-424272.html" target="_blank">panda52531</a></em>
+&middot; <a href="thread-705-1-1.html" target="_blank">排行帖戊</a>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="appl"><div class="tbn">
+<h2 class="mt bbda">排行榜</h2>
+<ul>
+<li class="cl a"><a href="misc.php?mod=ranklist">全部</a></li>
+<li class="cl"><a href="misc.php?mod=ranklist&amp;type=thread&amp;view=replies&amp;orderby=thisweek">帖子</a></li>
+<li class="cl"><a href="misc.php?mod=ranklist&amp;type=forum&amp;view=threads">版块</a></li>
+</ul>
+</div></div>
+</div>
+</div>
+</body></html>""".replace("__SITE_CSS__", SITE_CSS)
+
+_RANK_THREAD_ROWS = ''.join(
+    '<tr><td class="icn"><span class="ranks ranks_%d">%d</span></td>'
+    '<th><a href="thread-%d-1-1.html" target="_blank">排行帖%d（回复排行）</a></th>'
+    '<td class="frm"><a href="forum-%d-1.html" class="xg1" target="_blank">%s</a></td>'
+    '<td class="by"><cite><a href="space-uid-%d.html" target="_blank">作者%d</a></cite>'
+    '<em>2026-12-%02d 01:36</em></td>'
+    '<td><a href="thread-%d-1-1.html" class="xi2" target="_blank">%d</a></td></tr>'
+    % (i if i <= 3 else 0, i, 800 + i, i, 155 if i % 2 else 141,
+       '原创自拍区' if i % 2 else '网友原创区', 500000 + i, i, (i % 28) + 1, 800 + i, 4000 - i * 7)
+    for i in range(1, 13))
+
+RANK_THREAD_PAGE = ("""<!DOCTYPE html><html><head><meta charset="utf-8"><title>ranklist-thread</title>__SITE_CSS__</head><body>
+<div id="wp" class="wp">
+<div id="pt" class="bm cl"><div class="z"><a href="./" class="nvhm">98堂</a> <em>&rsaquo;</em><a href="misc.php?mod=ranklist">排行</a> <em>&rsaquo;</em>帖子排行</div></div>
+<div class="ct2_a wp cl">
+<div class="mn">
+<div class="bm bw0">
+<h1 class="mt">帖子排行</h1>
+<ul class="tb cl">
+<li class="a"><a href="misc.php?mod=ranklist&amp;type=thread&amp;view=replies&amp;orderby=thisweek">回复排行</a></li>
+<li><a href="misc.php?mod=ranklist&amp;type=thread&amp;view=views&amp;orderby=thisweek">查看排行</a></li>
+</ul>
+<p id="before" class="tbmu bw0">
+<a href="misc.php?mod=ranklist&amp;type=thread&amp;view=replies&amp;orderby=thisweek" id="604800" class="a">本周</a><span class="pipe">|</span>
+<a href="misc.php?mod=ranklist&amp;type=thread&amp;view=replies&amp;orderby=thismonth" id="2592000">本月</a>
+</p>
+<div class="tl">
+<table cellspacing="0" cellpadding="0">
+<tbody>
+<tr class="th">
+<td class="icn">&nbsp;</td>
+<th>主题</th>
+<td class="frm">版块</td>
+<td class="by">作者</td>
+<td width="60">回复</td>
+</tr>
+</tbody>""" + _RANK_THREAD_ROWS + """
+</table>
+</div>
+<div class="notice">排行榜数据已被缓存</div>
+</div>
+</div>
+<div class="appl"><div class="tbn">
+<h2 class="mt bbda">排行榜</h2>
+<ul>
+<li class="cl"><a href="misc.php?mod=ranklist">全部</a></li>
+<li class="cl a"><a href="misc.php?mod=ranklist&amp;type=thread&amp;view=replies&amp;orderby=thisweek">帖子</a></li>
+<li class="cl"><a href="misc.php?mod=ranklist&amp;type=forum&amp;view=threads">版块</a></li>
+</ul>
+</div></div>
+</div>
+</div>
+</body></html>""").replace("__SITE_CSS__", SITE_CSS)   # 括号必须包住整个拼接：.replace 优先级高于 +
+
+# 版块排行：表格同 .tl，但 th 里只有 forum- 链接（取不到 tid）→ 脚本必须一个请求都不发。
+# 注意表头是裸 <tr>，没有 class="th" —— 与"更多"页不同，验证 tr.th 选择器不会误伤这里
+RANK_FORUM_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>ranklist-forum</title>__SITE_CSS__</head><body>
+<div id="wp" class="wp">
+<div class="ct2_a wp cl">
+<div class="mn">
+<div class="bm bw0">
+<h1 class="mt">版块排行</h1>
+<ul class="tb cl">
+<li class="a"><a href="misc.php?mod=ranklist&amp;type=forum&amp;view=threads">发帖排行</a></li>
+<li><a href="misc.php?mod=ranklist&amp;type=forum&amp;view=posts">回复排行</a></li>
+</ul>
+<div class="tl">
+<table cellspacing="0" cellpadding="0">
+<tr>
+<td class="icn" height="36">&nbsp;</td>
+<th>版块</th>
+<td width="100">发帖</td>
+</tr><tr>
+<td class="icn" height="36"><span class="ranks ranks_1">1</span></td>
+<th><a href="forum-143-1.html" target="_blank">求片问答悬赏区</a></th>
+<td>1127861</td>
+</tr>
+<tr>
+<td class="icn" height="36"><span class="ranks ranks_2">2</span></td>
+<th><a href="forum-160-1.html" target="_blank">VR视频区</a></th>
+<td>291074</td>
+</tr>
+<tr>
+<td class="icn" height="36"><span class="ranks ranks_3">3</span></td>
+<th><a href="forum-136-1.html" target="_blank">激情都市</a></th>
+<td>250736</td>
+</tr>
+</table>
+</div>
+</div>
+</div>
+<div class="appl"><div class="tbn">
+<h2 class="mt bbda">排行榜</h2>
+<ul>
+<li class="cl"><a href="misc.php?mod=ranklist">全部</a></li>
+<li class="cl"><a href="misc.php?mod=ranklist&amp;type=thread&amp;view=replies&amp;orderby=thisweek">帖子</a></li>
+<li class="cl a"><a href="misc.php?mod=ranklist&amp;type=forum&amp;view=threads">版块</a></li>
+</ul>
+</div></div>
+</div>
+</div>
+</body></html>""".replace("__SITE_CSS__", SITE_CSS)
 
 T2048_LIST_PAGE = """<!DOCTYPE html><html><head><meta charset="utf-8"><title>threadlist</title></head><body>
 <div class="nav-container">nav ad</div>
@@ -313,6 +504,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             html = MOBILE_DETAIL_LIST_PAGE
         elif path == '/forum.php':
             html = GUIDE_PAGE if (q.get('mod') or [''])[0] == 'guide' else HOME_PAGE
+        elif path == '/misc.php':
+            # 排行榜三种版式：全部（首页两栏）/ type=thread（更多页表格）/ type=forum（版块排行）
+            t = (q.get('type') or [''])[0]
+            html = (RANK_FORUM_PAGE if t == 'forum'
+                    else RANK_THREAD_PAGE if t == 'thread'
+                    else RANK_HOME_PAGE)
         elif path == '/thread-101-1-1.html':
             html = DETAIL_PAGE
         elif path == '/thread-102-1-1.html':

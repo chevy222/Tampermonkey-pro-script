@@ -310,8 +310,9 @@ window.runTest = async (name) => {
       src: SRC_SEHUA, wait: 4000, pillId: 'sehua-progress', watchPill: true, clear: true,
       gm: [{ re: /mod=viewthread&tid=(\d+)/, html: DETAIL_HTML }],
       assert: async ({ ok, d, calls, pillLog, sleep }) => {
-        ok('5 个过滤开关渲染', d.querySelectorAll('.sehua-forum-switch input').length === 5);
-        ok('默认隐藏 201/203', d.getElementById('thread201').style.display === 'none' && d.getElementById('thread203').style.display === 'none');
+        ok('7 个过滤开关渲染（5 原有 + VR视频区/激情都市）', d.querySelectorAll('.sehua-forum-switch input').length === 7);
+        ok('新板块开关存在', ['VR视频区', '激情都市'].every(n => [...d.querySelectorAll('.sehua-forum-switch input')].some(i => i.dataset.forum === n)));
+        ok('默认隐藏 201/203/204/205', ['thread201', 'thread203', 'thread204', 'thread205'].every(id => d.getElementById(id).style.display === 'none'));
         ok('202 可见', d.getElementById('thread202').style.display !== 'none');
         ok('只给可见结果取图（1 次）', calls.length === 1 && /tid=202/.test(calls[0]));
         ok('202 注入 2 张缩略图', d.getElementById('thread202').querySelectorAll('.sehua-thumb img').length === 2);
@@ -388,8 +389,11 @@ window.runTest = async (name) => {
       }
     },
     // 导读页：一行一帖，没有 #threadlist，走的是"检索/导读共用层"
+    // clear:true 必须有 —— 本场景断言"默认隐藏"，而 sehuas-search 场景结尾会把
+    // 求片问答悬赏区 取消勾选并写进 localStorage（sehuaFilterState）。
+    // 同源连跑时没有 clear 就会读到那份残留状态，开关渲染成未勾选、602 行显示出来，断言假红
     'sehua-guide': {
-      src: SRC_SEHUA, wait: 2500,
+      src: SRC_SEHUA, wait: 2500, clear: true,
       gm: [
         { re: /tid=601/, html: DETAIL_HTML },
         { re: /tid=602/, html: '<html><body><div class="pcb"><div class="t_f"></div></div></body></html>' }
@@ -397,16 +401,98 @@ window.runTest = async (name) => {
       assert: ({ ok, d }) => {
         const rowOf = tid => d.querySelector('a[href*="thread-' + tid + '"]').closest('tr');
         const extraOf = tid => rowOf(tid).nextElementSibling;
-        ok('每行都配了缩略图行', d.querySelectorAll('tr.sehua-guide-thumb').length === 2);
+        ok('每行都配了缩略图行（4 行）', d.querySelectorAll('tr.sehua-guide-thumb').length === 4);
         ok('有图的帖子展开缩略图行（2 张）', extraOf(601).style.display !== 'none' && extraOf(601).querySelectorAll('.sehua-thumb img').length === 2);
         ok('无图的帖子保持收起', extraOf(602).style.display === 'none');
         ok('栏目过滤默认隐藏「求片问答悬赏区」', rowOf(602).style.display === 'none' && rowOf(601).style.display !== 'none');
+        ok('新增板块默认隐藏「VR视频区」/「激情都市」', rowOf(603).style.display === 'none' && rowOf(604).style.display === 'none');
+        ok('7 个过滤开关（5 原有 + 2 新增）', d.querySelectorAll('.sehua-forum-switch input').length === 7);
+        ok('新板块默认勾选（老用户无存档时落到 true）', ['VR视频区', '激情都市'].every(n => {
+          const cb = [...d.querySelectorAll('.sehua-forum-switch input')].find(i => i.dataset.forum === n);
+          return !!cb && cb.checked;
+        }));
+        ok('只给可见帖子取图（601 一条）', d.querySelectorAll('.sehua-guide-thumb .sehua-thumb').length === 1);
         ok('过滤开关挂在「发新帖」右边', (() => {
           const bar = d.querySelector('.sehua-guide-toolbar');
           return !!bar && bar.firstElementChild.textContent.trim() === '发新帖' && !!bar.querySelector('.sehua-forum-switch');
         })());
         ok('原站分页条藏起来，换成本脚本的分页条', d.querySelector('.pg').style.display === 'none' && !!d.querySelector('.sehua-pager'));
         ok('分页条显示第 1 页', /第 1 页/.test(d.querySelector('.sehua-pager-state').textContent));
+      }
+    },
+    // ================= 排行榜（misc.php?mod=ranklist）=================
+    // 三种版式：首页两栏 ul.xl2 / 更多页 .tl 表格 / 版块排行（无 thread- 链接，必须零请求）
+    'sehua-rank-home': {
+      src: SRC_SEHUA, wait: 2500, clear: true, pillId: 'sehua-progress', watchPill: true,
+      gm: [{ re: /mod=viewthread&tid=(\d+)/, html: DETAIL_HTML }],
+      assert: ({ ok, d, calls }) => {
+        const thumbs = [...d.querySelectorAll('.sehua-thumb')];
+        ok('5 条都注入缩略图容器', thumbs.length === 5);
+        ok('图挂在 li 里（不是另起一行）', thumbs.every(t => t.parentElement.tagName === 'LI'));
+        ok('每条取到 2 张图', thumbs.every(t => t.querySelectorAll('img').length === 2));
+        ok('GM 请求数 = 5（每条一帖）', calls.length === 5 && calls.every(u => /mod=viewthread&tid=\d+/.test(u)));
+        // 宽屏：.ct2_a 改 flex，.mn 吃满剩余宽度（罐装页没有站点 CSS，只能比相对关系）
+        const ct = d.querySelector('.ct2_a'), mn = d.querySelector('.ct2_a .mn'), ap = d.querySelector('.ct2_a .appl');
+        ok('宽屏 CSS 生效（.ct2_a 是 flex）', getComputedStyle(ct).display === 'flex');
+        ok('.mn 吃掉侧栏外的全部宽度', mn.getBoundingClientRect().width > ct.getBoundingClientRect().width * 0.7);
+        ok('侧栏仍在左侧（与原站视觉一致）', ap.getBoundingClientRect().left < mn.getBoundingClientRect().left);
+        // 两栏列表单列化：解除 .xl2 li 的 float:left/width:50%/height:1.5em/overflow:hidden
+        // 宽度要跟 ul 的"内容宽"比：width:100% 是相对 content box，
+        // 而 getBoundingClientRect().width 含 ul 默认的 padding-left:40px，直接比会差出 40px
+        const li = d.querySelector('.xl2 li'), ul = d.querySelector('.xl2');
+        const contentW = el => { const s = getComputedStyle(el); return el.clientWidth - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight); };
+        ok('li 改单列（float:none 且宽度等于 ul 内容宽）', getComputedStyle(li).float === 'none'
+          && Math.abs(li.getBoundingClientRect().width - contentW(ul)) < 2);
+        ok('li 解除 1.5em 定高（否则缩略图被裁掉）', li.getBoundingClientRect().height > 60 && getComputedStyle(li).overflow === 'visible');
+        ok('缩略图实际有渲染高度（未被裁掉）', (() => {
+          const a = d.querySelector('.sehua-thumb a');
+          return !!a && a.getBoundingClientRect().height > 30;
+        })());
+        ok('中间竖线背景已去掉', getComputedStyle(d.querySelector('.xl2')).backgroundImage === 'none');
+      }
+    },
+    'sehua-rank-more': {
+      src: SRC_SEHUA, wait: 9000, clear: true, pillId: 'sehua-progress', watchPill: true,
+      gm: [{ re: /mod=viewthread&tid=(\d+)/, html: DETAIL_HTML }],
+      assert: ({ ok, d, calls }) => {
+        const rows = [...d.querySelectorAll('.mn .tl tr')];
+        const body = rows.filter(t => !t.classList.contains('th'));
+        const thumbs = [...d.querySelectorAll('.sehua-thumb')];
+        ok('12 行都注入缩略图', thumbs.length === 12);
+        ok('图挂在标题格 th 里', thumbs.every(t => t.parentElement.tagName === 'TH'));
+        ok('GM 请求数 = 12', calls.length === 12);
+        // 合并三列：版块/作者/回复并进标题格后删除
+        ok('版块列 td.frm 已删除', d.querySelectorAll('.mn .tl td.frm').length === 0);
+        ok('作者列 td.by 已删除', d.querySelectorAll('.mn .tl td.by').length === 0);
+        ok('每行只剩 名次列 + 标题格（2 个单元格）', body.every(t => t.children.length === 2));
+        ok('表头同步删到只剩 2 个单元格（否则 fixed 布局会错位）', d.querySelector('.mn .tl tr.th').children.length === 2);
+        ok('名次列 td.icn 保留（正文 12 + 表头 1）', body.every(t => t.querySelector('td.icn'))
+          && d.querySelectorAll('.mn .tl td.icn').length === 13);
+        ok('版块/作者/日期/回复 已并进标题格', (() => {
+          const m = d.querySelector('.mn .tl th .sehua-date');
+          return !!m && m.querySelectorAll('a').length >= 3 && /回复\s*\d+/.test(m.textContent);
+        })());
+        ok('版块链接仍可点（href 保留）', (() => {
+          const a = d.querySelector('.mn .tl th .sehua-date a[href*="forum-"]');
+          return !!a && a.getAttribute('href').startsWith('forum-');
+        })());
+        ok('标题格宽度吃满整行（缩略图最大化）', (() => {
+          const tr = body[0], th = tr.querySelector('th');
+          const tw = tr.querySelector('.sehua-thumb');
+          return th.getBoundingClientRect().width > tr.getBoundingClientRect().width * 0.9
+            && !!tw && Math.abs(tw.getBoundingClientRect().width - th.getBoundingClientRect().width) < 20;
+        })());
+      }
+    },
+    'sehua-rank-forum': {
+      src: SRC_SEHUA, wait: 1500, clear: true,
+      assert: ({ ok, d, calls }) => {
+        // 版块排行的 th 里只有 forum- 链接、取不到 tid：必须一个请求都不发
+        ok('0 个缩略图（无 thread- 链接，自动跳过）', d.querySelectorAll('.sehua-thumb').length === 0);
+        ok('0 次 GM 请求', calls.length === 0);
+        ok('宽屏 CSS 仍然生效', getComputedStyle(d.querySelector('.ct2_a')).display === 'flex');
+        ok('版块列未被误删（表头裸 tr 无 class="th"，不受删列逻辑影响）',
+          d.querySelectorAll('.mn .tl td').length === 8 && d.querySelectorAll('.mn .tl th a[href*="forum-"]').length === 3);
       }
     },
     'sehua-double': {
