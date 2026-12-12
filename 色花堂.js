@@ -470,6 +470,12 @@
     .xl2 li:last-child { border-bottom: none; }
     /* 作者名是 float:right 的 em，缩略图容器要 clear 掉，否则会被挤到右边一列 */
     .xl2 li .sehua-thumb { clear: both; }
+    /* 更多页删掉版块/作者/回复三列后，标题格吃满整行（名次列 .icn 仍是 25px 定宽） */
+    .mn .tl table { width: 100% !important; table-layout: fixed !important; }
+    .mn .tl th { padding-right: 12px; }
+    /* 并进标题格的版块/作者/日期/回复：沿用 .sehua-date 的灰字小号，链接也压成同色 */
+    .mn .tl .sehua-date a { color: #999; }
+    .mn .tl .sehua-date a:hover { color: #369; }
   `;
 
   // 进度胶囊样式
@@ -1215,6 +1221,36 @@
   // 取图本身直接复用检索页/导读页那套：runThumbPool（并发池 + 胶囊 + 翻页代际）+
   // fetchDetailImages（详情页取图）+ createThumbWrap（缩略图 DOM），不另起一套
 
+  // 更多页：把「版块 / 作者 / 回复」三列并进标题格并删掉这三列，缩略图才能吃满整行。
+  // 原站 .tl 是 table-layout:fixed + .frm{150px}/.by{105px}/末列 width=60 的定宽表，
+  // 标题格只占中间一截，不删列的话图再大也被这两列压着。
+  // 只动有 thread- 链接的行：版块排行（type=forum）的 th 里是 forum-N 链接，原样不动。
+  // 表头 tr.th 必须同步删列 —— fixed 布局按首行列数排版，表头多留三列正文行会错位
+  function mergeRankColumns() {
+    document.querySelectorAll('.mn .tl tr').forEach(tr => {
+      const th = tr.querySelector('th');
+      if (!th || !th.querySelector('a[href*="thread-"]')) return;
+      const meta = document.createElement('span');
+      meta.className = 'sehua-date';   // 复用列表页"日期并入标题行"的那个样式类
+      const put = (el, label) => {
+        if (!el) return;
+        if (meta.childNodes.length) meta.appendChild(document.createTextNode(' · '));
+        if (label) meta.appendChild(document.createTextNode(label));
+        meta.appendChild(el);
+      };
+      put(tr.querySelector('td.frm a'));           // 版块
+      put(tr.querySelector('td.by cite a'));       // 作者
+      put(tr.querySelector('td.by em'));           // 发帖日期
+      put(tr.querySelector('td a.xi2'), '回复 ');  // 回复数（末列唯一带 .xi2 的链接）
+      // 先摘列再挂 meta：上面取到的节点都还在 td 里，摘列会把它们一起带走
+      tr.querySelectorAll('td').forEach(td => { if (!td.classList.contains('icn')) td.remove(); });
+      th.appendChild(meta);
+    });
+    document.querySelectorAll('.mn .tl tr.th').forEach(tr => {
+      tr.querySelectorAll('td').forEach(td => { if (!td.classList.contains('icn')) td.remove(); });
+    });
+  }
+
   function collectRankItems() {
     const tasks = [], seen = new Set();
     const push = (a, target) => {
@@ -1240,6 +1276,7 @@
   function ranklistPageMain() {
     addStyle(THUMB_CSS + RANK_CSS + PILL_CSS + ' div.sehua-loading { color:#999; font-size:12px; text-align:center; padding:8px; }');
     removeUnused();   // 排行榜页没有 #threadlisttableid，这里的选择器全部落空，只做兜底清理
+    mergeRankColumns();   // 必须在取图之前：标题格定宽后才能算出缩略图的实际宽度
     const tasks = collectRankItems();
     if (!tasks.length) return;   // 版块排行 / 空榜单：宽屏样式已生效，不需要取图
     runThumbPool(tasks);
