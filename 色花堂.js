@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         色花堂
 // @namespace    http://98tang.com/
-// @version      5.40
+// @version      5.41
 // @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期并到标题行右侧；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；排行榜页宽屏适配 + 列表内注入详情页缩略图（首页两栏列表与"更多"表格两种版式共用，版块排行无帖子链接自动跳过）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
-// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
 // @noframes
 // ==/UserScript==
 
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致
-  const VERSION = '5.40';
+  const VERSION = '5.41';
 
   // 小米平板浏览器：GM 请求会被原站 safeid 安全页拦，改用页面上下文 fetch
   const IS_MIUI = /XiaoMi\/MiuiBrowser/i.test(navigator.userAgent);
@@ -139,36 +139,79 @@
 
   // ============================ 网络请求 ============================
 
-  // 带移动 UA 的 GET；被 safeid 挑战页拦下或解析抛错都返回 null。
-  // 需带 Cookie: mobile=2 才能切到触屏模板，仅改 UA 不够
-  const gmGet = (url, parse) => new Promise(resolve => GM_xmlhttpRequest({
-    url, timeout: REQUEST_TIMEOUT,
-    headers: { 'User-Agent': MOBILE_UA, 'Cookie': 'mobile=2' },
-    onload: resp => { try { resolve(resp.responseText.includes('safeid') ? null : parse(resp.responseText)); } catch (e) { resolve(null); } },
-    ontimeout: () => resolve(null), onerror: () => resolve(null)
-  }));
+  // 统一请求工具：GM.xmlHttpRequest 优先，脚本管理器没给 GM 时退回同源 fetch。
+  // 统一返回 { status, text, headers }；status 0 = 请求没打通（超时 / 连接中断 / DNS 失败），
+  // 到底是网络抖动还是原站拒绝，交给调用方按 status 自己判。
+  //
+  // ⚠️ onerror / ontimeout 必须显式给：篡改猴的 Promise 版 GM.xmlHttpRequest 在
+  //    没提供这两个回调时会 reject 而不是 resolve，失败会变成未捕获异常。
+  // ⚠️ GM 分支不能自己加定时器：超时交给 details.timeout。
+  //    内部定时器会把"挂起不回调"的请求提前结算，破坏调用方"挂起时不重发"的假设。
+  //
+  // gmOnly     拿不到 GM 时直接判失败、不退 fetch。给依赖自定义头的调用用 ——
+  //            fetch 会丢弃 User-Agent / Cookie（forbidden header），
+  //            兜底只会静默拿到另一种模板，不如让调用方走重试。
+  // forceFetch 跳过 GM 直接走页面上下文 fetch（小米平板：GM 请求会被原站 safeid 拦）。
+  function request(url, opt) {
+    const o = opt || {};
+    const timeout = o.timeout || REQUEST_TIMEOUT;
+    return new Promise(resolve => {
+      const gm = (typeof GM !== 'undefined' && GM && typeof GM.xmlHttpRequest === 'function')
+        ? GM.xmlHttpRequest.bind(GM) : null;
 
-  // 搜索页专用 GET：保留状态码与响应头（gmGet 把失败原因吞成 null，分类重试需要它们）。
+      if (!o.forceFetch && gm) {
+        const details = {
+          method: 'GET',
+          url,
+          timeout,
+          onload: resp => resolve({
+            status: resp.status || 0,
+            text: resp.responseText || '',
+            headers: resp.responseHeaders || ''
+          }),
+          onerror: () => resolve({ status: 0, text: '', headers: '' }),
+          ontimeout: () => resolve({ status: 0, text: '', headers: '' })
+        };
+        if (o.headers) details.headers = o.headers;
+        gm(details);
+        return;
+      }
+
+      if (o.gmOnly) { resolve({ status: 0, text: '', headers: '' }); return; }
+
+      // fetch 分支必须自己兜超时：只握手不回数据时 Promise 永不落地，
+      // 队列的并发计数就减不掉，名额漏光后整页永久卡死
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeout);
+      const init = { credentials: 'same-origin', signal: ctl.signal };
+      if (o.cache) init.cache = o.cache;
+      fetch(url, init)
+        .then(r => r.text().then(t => ({ status: r.status, text: t, headers: rawHeaders(r.headers) })))
+        .catch(() => ({ status: 0, text: '', headers: '' }))
+        .then(v => { clearTimeout(timer); resolve(v); });
+    });
+  }
+
+  // fetch 的 Headers 遍历成原始响应头串，让 classifySearchFailure 的
+  // /^retry-after:\s*(.+)$/im 在 fetch 分支上同样命中（GM 分支本来就是这个格式）
+  function rawHeaders(h) {
+    try { return [...h].map(([k, v]) => k + ': ' + v).join('\r\n'); } catch (e) { return ''; }
+  }
+
+  // 带移动 UA 的 GET；被 safeid 挑战页拦下或解析抛错都返回 null。
+  // 需带 Cookie: mobile=2 才能切到触屏模板，仅改 UA 不够 —— 这两个头 fetch 发不出去，
+  // 所以 gmOnly：没有 GM 就判失败让调用方重试，不拿 PC 模板冒充触屏模板。
+  // 不按 status 过滤：原站偶发的 4xx/5xx 也照常解析，与改造前一致
+  const gmGet = async (url, parse) => {
+    const res = await request(url, { headers: { 'User-Agent': MOBILE_UA, 'Cookie': 'mobile=2' }, gmOnly: true });
+    if (!res.status) return null;
+    try { return res.text.includes('safeid') ? null : parse(res.text); } catch (e) { return null; }
+  };
+
+  // 搜索页/导读页专用 GET：保留状态码与响应头（gmGet 把失败原因吞成 null，分类重试需要它们）。
   // 刻意不带移动 UA —— 触屏模板里没有 #threadlist，合并分页只认 PC 模板。
-  // 小米平板：GM 请求会被原站 safeid 拦，改用页面上下文 fetch，带同源 Cookie/Referer
-  const gmFetchRaw = url => new Promise(resolve => {
-    if (!IS_MIUI && typeof GM_xmlhttpRequest === 'function') {
-      GM_xmlhttpRequest({
-        url, timeout: REQUEST_TIMEOUT,
-        onload: resp => resolve({ status: resp.status, headers: resp.responseHeaders || '', text: resp.responseText || '' }),
-        ontimeout: () => resolve({ status: 0, headers: '', text: '' }),
-        onerror: () => resolve({ status: 0, headers: '', text: '' })
-      });
-      return;
-    }
-    // 小米平板或无 GM（脚本被以页面上下文注入时）退回同源 fetch，同样带超时
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT);
-    fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal })
-      .then(r => r.text().then(t => ({ status: r.status, headers: '', text: t })))
-      .catch(() => ({ status: 0, headers: '', text: '' }))
-      .then(v => { clearTimeout(timer); resolve(v); });
-  });
+  // 小米平板：GM 请求会被原站 safeid 拦，强制走页面上下文 fetch（带同源 Cookie/Referer）
+  const gmFetchRaw = url => request(url, { cache: 'no-store', forceFetch: IS_MIUI });
 
   // 把一次失败的搜索响应归类：能不能重试、要等多久、给人看什么话。
   // 调用方必须先确认"页面里没有结果条目"再调它 —— 成功页正文里也可能出现"等待 N 秒"字样
