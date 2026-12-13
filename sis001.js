@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         sis001
 // @namespace    https://sis001.com/
-// @version      1.3
+// @version      1.5
 // @description  在 sis001.com 论坛列表页读取每个帖子首楼的图片，直接显示在帖子下方（最多 3 张，点开看大图）
 // @author       Chevy Yang
 // @match        https://www.sis001.com/forum/forum-*.html
@@ -13,7 +13,7 @@
 (function () {
     'use strict';
 
-    var VERSION = '1.3';
+    var VERSION = '1.5';
 
     // 防双注入：同版本已占位则退出
     if (document.documentElement.getAttribute('data-sis001') === VERSION) return;
@@ -119,6 +119,11 @@
 
     // ---------------- 抓取队列 ----------------
 
+    // 刻意用页面上下文的裸 fetch，不接 GM.xmlHttpRequest：
+    // 加了 @grant 后脚本会从页面上下文切进篡改猴沙箱，沙箱里 DOMParser 解析出的文档
+    // 拿不到页面 URL 作 base URL，站点相对图址（/attachments/…）的 img.src 绝对化会失效，
+    // extractImgsFromHtml 解析出 0 张图 → 静默跳过，表现为"缩略图不加载且无报错"。
+    // @grant none 保持页面上下文，本地夹具（new Function 注入）测不出这个差异，实站才暴露。
     var fetchQueue = [];
     var activeCount = 0;
     var processedTids = new Set();
