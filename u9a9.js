@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         U9A9
 // @namespace    https://u9dz.cc/
-// @version      1.9
+// @version      1.10
 // @description  列表页把详情页的预览图搬到列表显示（最多 5 张，横图 4:3、竖图 3:4 居中裁切），缩略图组右上角显示图片总数/剩余张数；清掉全站推广（横幅、导航推广位、假告示条、详情页侧栏与 JuicyAds）
 // @author       Chevy Yang
 // @match        https://u9a9.win/*
-// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
 // @connect      self
 // @run-at       document-idle
 // @noframes
@@ -55,7 +55,7 @@
 (function () {
   'use strict';
 
-  const VERSION = '1.9';
+  const VERSION = '1.10';
 
   // 防双注入：同版本已占位则退出；不同版本号不阻止新版接管
   if (document.documentElement.getAttribute('data-u9a9') === VERSION) return;
@@ -181,21 +181,31 @@
 
   // ============================ 网络 ============================
 
-  // GM 优先（不受页面 CSP 限制）；脚本管理器没给 GM 时退回同源 fetch
+  // 统一请求：GM.xmlHttpRequest 优先（不受页面 CSP 限制），脚本管理器没给 GM 时退回同源 fetch。
+  // 统一返回 { status, text, headers }；status 0 = 请求没打通（超时 / 连接中断 / DNS 失败）。
+  //
+  // ⚠️ onerror / ontimeout 必须显式给：篡改猴的 Promise 版 GM.xmlHttpRequest 在
+  //    没提供这两个回调时会 reject 而不是 resolve，失败会变成未捕获异常。
+  // ⚠️ GM 分支不能自己加定时器：超时交给 details.timeout。
+  //    内部定时器会把"挂起不回调"的请求提前结算，破坏调用方"挂起时不重发"的假设。
   function request(url) {
+    const timeout = CFG.requestTimeout;
     return new Promise(resolve => {
-      let gm = null;
-      if (typeof GM_xmlhttpRequest === 'function') gm = GM_xmlhttpRequest;
-      else if (typeof GM !== 'undefined' && GM && typeof GM.xmlHttpRequest === 'function') gm = GM.xmlHttpRequest.bind(GM);
+      const gm = (typeof GM !== 'undefined' && GM && typeof GM.xmlHttpRequest === 'function')
+        ? GM.xmlHttpRequest.bind(GM) : null;
 
       if (gm) {
         gm({
           method: 'GET',
           url,
-          timeout: CFG.requestTimeout,
-          onload: r => resolve(r && r.status >= 200 && r.status < 400 ? r.responseText : null),
-          onerror: () => resolve(null),
-          ontimeout: () => resolve(null)
+          timeout,
+          onload: resp => resolve({
+            status: resp.status || 0,
+            text: resp.responseText || '',
+            headers: resp.responseHeaders || ''
+          }),
+          onerror: () => resolve({ status: 0, text: '', headers: '' }),
+          ontimeout: () => resolve({ status: 0, text: '', headers: '' })
         });
         return;
       }
@@ -203,10 +213,10 @@
       // fetch 分支也必须自己兜超时：只握手不回数据时 fetch 的 Promise 永不落地，
       // 队列的 active 计数就减不掉，6 个名额漏光后整页缩略图永久卡在"加载中"
       const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), CFG.requestTimeout);
+      const timer = setTimeout(() => ctl.abort(), timeout);
       fetch(url, { credentials: 'same-origin', signal: ctl.signal })
-        .then(r => (r.ok ? r.text() : null))
-        .catch(() => null)
+        .then(r => r.text().then(t => ({ status: r.status, text: t, headers: '' })))
+        .catch(() => ({ status: 0, text: '', headers: '' }))
         .then(v => { clearTimeout(timer); resolve(v); });
     });
   }
@@ -251,7 +261,9 @@
   async function fetchImages(url) {
     for (let i = 0; i < CFG.maxTries; i++) {
       if (i) await sleep(CFG.retryDelay);
-      const images = parseImages(await request(url));
+      // 只有 2xx/3xx 才算拿到内容；status 0（没打通）与 4xx/5xx 一律当失败重试
+      const res = await request(url);
+      const images = parseImages(res.status >= 200 && res.status < 400 ? res.text : null);
       if (images !== null) return images;
     }
     return null;
