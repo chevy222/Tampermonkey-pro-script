@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         色花堂
 // @namespace    http://98tang.com/
-// @version      5.39
+// @version      5.40
 // @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期并到标题行右侧；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 4 张/秒、在途≤6、首屏突发 6），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；排行榜页宽屏适配 + 列表内注入详情页缩略图（首页两栏列表与"更多"表格两种版式共用，版块排行无帖子链接自动跳过）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
@@ -13,7 +13,10 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致
-  const VERSION = '5.39';
+  const VERSION = '5.40';
+
+  // 小米平板浏览器：GM 请求会被原站 safeid 安全页拦，改用页面上下文 fetch
+  const IS_MIUI = /XiaoMi\/MiuiBrowser/i.test(navigator.userAgent);
 
   // ============================ 哨兵 ============================
 
@@ -146,9 +149,10 @@
   }));
 
   // 搜索页专用 GET：保留状态码与响应头（gmGet 把失败原因吞成 null，分类重试需要它们）。
-  // 刻意不带移动 UA —— 触屏模板里没有 #threadlist，合并分页只认 PC 模板
+  // 刻意不带移动 UA —— 触屏模板里没有 #threadlist，合并分页只认 PC 模板。
+  // 小米平板：GM 请求会被原站 safeid 拦，改用页面上下文 fetch，带同源 Cookie/Referer
   const gmFetchRaw = url => new Promise(resolve => {
-    if (typeof GM_xmlhttpRequest === 'function') {
+    if (!IS_MIUI && typeof GM_xmlhttpRequest === 'function') {
       GM_xmlhttpRequest({
         url, timeout: REQUEST_TIMEOUT,
         onload: resp => resolve({ status: resp.status, headers: resp.responseHeaders || '', text: resp.responseText || '' }),
@@ -157,10 +161,10 @@
       });
       return;
     }
-    // 没有 GM（脚本被以页面上下文注入时）退回同源 fetch，同样带超时
+    // 小米平板或无 GM（脚本被以页面上下文注入时）退回同源 fetch，同样带超时
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), REQUEST_TIMEOUT);
-    fetch(url, { credentials: 'same-origin', signal: ctl.signal })
+    fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal })
       .then(r => r.text().then(t => ({ status: r.status, headers: '', text: t })))
       .catch(() => ({ status: 0, headers: '', text: '' }))
       .then(v => { clearTimeout(timer); resolve(v); });
