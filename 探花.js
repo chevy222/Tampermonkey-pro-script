@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         探花
 // @namespace    http://thbt6.com/
-// @version      2.3
+// @version      2.4
 // @description  探花BT：列表页居中显示详情页预览大图 + 分辨率徽章 + 一键复制磁力 + 列表/详情页去广告
 // @author       Chevy Yang
 // @match        https://irf.522328.com/*
-// @grant        GM_xmlhttpRequest
+// @grant        GM.xmlHttpRequest
 // @connect      self
 // @run-at       document-idle
 // ==/UserScript==
@@ -25,7 +25,7 @@
  *   是 SPA：服务端只回 ~3.5KB 空壳
  *     <div id="app"></div> + <script>var __data__ = {...}</script>
  *   图片由 /js/movie.js 的 render_template() 在浏览器端生成。
- *   GM_xmlhttpRequest 不执行页面 JS，拿不到 DOM，只能从空壳的
+ *   GM.xmlHttpRequest 不执行页面 JS，拿不到 DOM，只能从空壳的
  *   __data__ 内联 JSON 里正则取字段。
  *   详情页还额外挂有一个正文内的广告图墙 DIV#icon-wrapper > DIV.partner-zone。
  *   注意正文里这些是【真内容】，不能碰：
@@ -190,12 +190,46 @@
         }
     }
 
-    // ---------------- GM 请求队列 ----------------
+    // ---------------- 统一请求工具 + 队列 ----------------
 
-    function getGMRequest() {
-        if (typeof GM_xmlhttpRequest !== 'undefined') return GM_xmlhttpRequest;
-        if (typeof GM !== 'undefined' && GM.xmlHttpRequest) return GM.xmlHttpRequest;
-        return null;
+    // 统一请求：GM.xmlHttpRequest 优先，脚本管理器没给 GM 时退回同源 fetch。
+    // 统一返回 { status, text, headers }；status 0 = 请求没打通（超时 / 连接中断 / DNS 失败）。
+    //
+    // ⚠️ onerror / ontimeout 必须显式给：篡改猴的 Promise 版 GM.xmlHttpRequest 在
+    //    没提供这两个回调时会 reject 而不是 resolve，失败会变成未捕获异常。
+    // ⚠️ GM 分支不能自己加定时器：超时交给 details.timeout。
+    //    内部定时器会把"挂起不回调"的请求提前结算，破坏调用方"挂起时不重发"的假设。
+    function request(url) {
+        const timeout = CONFIG.requestTimeout;
+        return new Promise(resolve => {
+            const gm = (typeof GM !== 'undefined' && GM && typeof GM.xmlHttpRequest === 'function')
+                ? GM.xmlHttpRequest.bind(GM) : null;
+
+            if (gm) {
+                gm({
+                    method: 'GET',
+                    url,
+                    timeout,
+                    onload: resp => resolve({
+                        status: resp.status || 0,
+                        text: resp.responseText || '',
+                        headers: resp.responseHeaders || ''
+                    }),
+                    onerror: () => resolve({ status: 0, text: '', headers: '' }),
+                    ontimeout: () => resolve({ status: 0, text: '', headers: '' })
+                });
+                return;
+            }
+
+            // fetch 兜底：自己兜超时，否则只握手不回数据时 Promise 永不落地，
+            // 队列的 activeRequests 计数减不掉，6 个名额漏光后整页永久卡在"加载中"
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), timeout);
+            fetch(url, { credentials: 'same-origin', signal: ctl.signal })
+                .then(r => r.text().then(t => ({ status: r.status, text: t, headers: '' })))
+                .catch(() => ({ status: 0, text: '', headers: '' }))
+                .then(v => { clearTimeout(timer); resolve(v); });
+        });
     }
 
     let activeRequests = 0;
@@ -203,20 +237,12 @@
     const processedUrls = new Set();
 
     function processQueue() {
-        const gmRequest = getGMRequest();
-
         while (activeRequests < CONFIG.maxConcurrent && requestQueue.length > 0) {
             const task = requestQueue.shift();
-
-            if (!gmRequest) {
-                task.errorCallback('GM_xmlhttpRequest 不可用');
-                continue;
-            }
-
             activeRequests++;
-            let settled = false;
 
-            // 幂等收尾：无论 onload/onerror/ontimeout 谁先到，都只结算一次
+            // 幂等收尾：无论成功失败都只结算一次，避免并发计数减两次
+            let settled = false;
             const finish = (fn, arg) => {
                 if (settled) return;
                 settled = true;
@@ -225,20 +251,13 @@
                 processQueue();
             };
 
-            gmRequest({
-                method: 'GET',
-                url: task.url,
-                timeout: CONFIG.requestTimeout,
-                onload: res => {
-                    // status 0 = 请求没打通；只有 2xx/3xx 才算拿到内容
-                    if (!res.status || res.status < 200 || res.status >= 400) {
-                        finish(task.errorCallback, res.status ? 'HTTP ' + res.status : '请求失败');
-                    } else {
-                        finish(task.callback, res.responseText || '');
-                    }
-                },
-                onerror: () => finish(task.errorCallback, '请求失败'),
-                ontimeout: () => finish(task.errorCallback, '请求超时')
+            request(task.url).then(res => {
+                // status 0 = 请求没打通；只有 2xx/3xx 才算拿到内容
+                if (!res.status || res.status < 200 || res.status >= 400) {
+                    finish(task.errorCallback, res.status ? 'HTTP ' + res.status : '请求失败');
+                } else {
+                    finish(task.callback, res.text || '');
+                }
             });
         }
     }
