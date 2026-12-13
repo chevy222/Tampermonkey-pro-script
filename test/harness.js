@@ -925,7 +925,9 @@ window.runTest = async (name) => {
   }
   const calls = [];
   if (sc.gm) {
-    window.GM_xmlhttpRequest = o => {
+    // 只给 GM.xmlHttpRequest，不给旧的 GM_xmlhttpRequest：
+    // 脚本若还残留旧写法会直接掉进 fetch 兜底而失败，迁移不彻底能当场暴露
+    const stub = o => {
       calls.push(o.url);
       let hit = null, m = null;
       for (const h of sc.gm) {
@@ -939,6 +941,8 @@ window.runTest = async (name) => {
         o.onload({ status: 200, responseText: typeof hit.html === 'function' ? hit.html(m) : hit.html });
       }, 0);
     };
+    window.GM = { xmlHttpRequest: stub };
+    delete window.GM_xmlhttpRequest;
   }
   let srcLog = [];
   let restoreSrc = null;
