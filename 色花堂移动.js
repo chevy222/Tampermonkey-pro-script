@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         色花堂移动
 // @namespace    http://98tang.com/
-// @version      4.1
+// @version      4.2
 // @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：全移动模板，栏目过滤 + 自动往后补页直到当前页满 30 条，版块名与缩略图从移动详情页回捞（带超时与进度）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-sehua 互相顶掉
-  const VERSION = '4.1';
+  const VERSION = '4.2';
 
   // ============================ 可调参数 ============================
 
@@ -249,15 +249,28 @@
     try { return new URL(a.getAttribute('href'), location.href).href; } catch (e) { return null; }
   };
 
-  // 原站总页数：取分页条里出现过的最大 page 值（移动检索模板是 20 条/页的页数）
+  // 原站总页数：取分页条里出现过的最大 page 值（移动检索模板是 20 条/页的页数）。
+  // 注意站点 common.js 的 page.converthtml() 会把 div.pg 改造成 div.page（下拉框选页），
+  // 所以实时 DOM 里要找 .page，并从 select option / “共 N 页” 兜底取总数
   const searchTotalPages = doc => {
-    const pg = doc.querySelector('.pg, .pages');
+    const pg = doc.querySelector('.pg, .pages, .page');
     if (!pg) return 0;
     let max = 0;
     pg.querySelectorAll('a').forEach(a => {
       const m = (a.getAttribute('href') || '').match(/[?&]page=(\d+)/);
       if (m) max = Math.max(max, +m[1]);
     });
+    if (!max) {
+      pg.querySelectorAll('select option').forEach(o => {
+        const n = +o.value;
+        if (n > max) max = n;
+      });
+    }
+    if (!max) {
+      const span = pg.querySelector('span[title*="共"]');
+      const m = span && (span.getAttribute('title') || '').match(/(\d+)/);
+      if (m) max = +m[1];
+    }
     return max;
   };
 
@@ -606,8 +619,9 @@
     // 当前移动检索页里的结果（20 条/页）先收下来，稍后回捞版块名后重建
     const first = parseMobileSearchItems(document);
 
-    // 原站分页条隐藏（内容由脚本跨页合并）
-    root.querySelectorAll('.pg').forEach(pg => { pg.style.display = 'none'; });
+    // 原站分页条隐藏（内容由脚本跨页合并）。
+    // 站点 common.js 已把 .pg 改成 .page（上一页/第N页下拉/下一页），两种类名都要藏
+    root.querySelectorAll('.pg, .page').forEach(pg => { pg.style.display = 'none'; });
 
     // 过滤开关放在结果标题下方
     const wrap = createForumSwitchWrap();
@@ -625,7 +639,7 @@
     const pager = makeSearchPager(st);
     st.ui = pager;
     pager.bar.style.display = 'none';
-    const pg = root.querySelector('.pg');
+    const pg = root.querySelector('.pg, .page');
     if (pg) pg.insertAdjacentElement('beforebegin', pager.bar);
     else listEl.insertAdjacentElement('afterend', pager.bar);
 
