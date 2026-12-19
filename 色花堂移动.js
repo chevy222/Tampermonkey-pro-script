@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         色花堂移动
 // @namespace    http://98tang.com/
-// @version      3.0
-// @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：栏目过滤 + 自动往后补页直到当前页满 30 条 + 从详情页回捞缩略图（手机端一律走页面上下文 fetch，不用 GM 请求）。
+// @version      4.0
+// @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：全移动模板，栏目过滤 + 自动往后补页直到当前页满 30 条，版块名与缩略图从移动详情页回捞。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
 // @grant        none
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-sehua 互相顶掉
-  const VERSION = '3.0';
+  const VERSION = '4.0';
 
   // ============================ 可调参数 ============================
 
@@ -149,8 +149,7 @@
         + ' .n5_ssnrys li .sehua-thumb > a { display: block; position: relative; overflow: hidden; flex: 0 0 auto; width: var(--img-width) !important; padding: 0 !important; border-radius: 4px; border: 1px solid #ddd; background: #f5f5f5; box-sizing: border-box; text-decoration: none; line-height: 0; }'
         + ' .n5_ssnrys li .sehua-thumb > a:before { content: ""; display: block; padding-top: 75%; }'
         + ' .n5_ssnrys li .sehua-thumb > a.sehua-port:before { padding-top: 133.3333%; }'
-        + ' .n5_ssnrys li .sehua-thumb img { position: absolute; top: 0; left: 0; width: 100% !important; height: 100% !important; object-fit: cover; object-position: center; display: block; padding: 0 !important; }'
-        + ' .n5_ssnrys li .sehua-thumb-loading { padding: 0 10px 10px; margin-top: -4px; color: #999; font-size: 12px; line-height: 1.4; }';
+        + ' .n5_ssnrys li .sehua-thumb img { position: absolute; top: 0; left: 0; width: 100% !important; height: 100% !important; object-fit: cover; object-position: center; display: block; padding: 0 !important; }';
       document.head.appendChild(style);
     }
   }
@@ -182,49 +181,26 @@
 
   // 手机端不能走 GM 请求（会被原站 safeid 安全页拦，和 PC 端小米平板踩过的坑一样），
   // 统一用页面上下文 fetch：自动携带同源 Cookie / 浏览器 UA，安全页正常放行。
-  // 注意：PC 模板要靠 URL 加 mobile=no 才拿到（页面 fetch 发不了桌面 UA），
-  // 而 mobile=no 会让站点下发 cPNj_2132_mobile=no（1 小时）把整站锁成 PC；
-  // 所以 PC 请求前后都要立刻把这个 cookie 清掉。
-  function getMobileCookieName() {
-    let pre = '';
-    try { pre = window.cookiepre || ''; } catch (e) {}
-    if (!pre) {
-      const m = (document.documentElement.innerHTML || '').match(/cookiepre\s*=\s*['"]([^'"]+)['"]/);
-      if (m) pre = m[1];
-    }
-    return (pre || 'cPNj_2132_') + 'mobile';
-  }
-
-  function clearMobileCookie() {
-    try {
-      document.cookie = getMobileCookieName() + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=/; secure';
-    } catch (e) {}
-  }
-
+  // 检索页与详情页全部走移动模板（mobile=2），不再请求 PC 模板、不再碰 mobile=no。
   function rawHeaders(h) {
     try { return [...h].map(([k, v]) => k + ': ' + v).join('\r\n'); } catch (e) { return ''; }
   }
 
-  async function rawPageFetch(url, clearMobile) {
-    let res = { status: 0, text: '', headers: '' };
+  async function rawPageFetch(url) {
     try {
       const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
-      if (clearMobile) clearMobileCookie();   // 响应头 Set-Cookie 已落地，立刻清掉 mobile=no
-      res = { status: r.status, text: await r.text(), headers: rawHeaders(r.headers) };
+      return { status: r.status, text: await r.text(), headers: rawHeaders(r.headers) };
     } catch (e) {
-      res = { status: 0, text: '', headers: '' };
-    } finally {
-      if (clearMobile) clearMobileCookie();
+      return { status: 0, text: '', headers: '' };
     }
-    return res;
   }
 
-  // 安全页兜底：万一段 fetch 仍拿到 safeid 挑战页（如 cookie 刚过期），
+  // 安全页兜底：万一 fetch 拿到 safeid 挑战页（如 cookie 刚过期），
   // 模仿站点自己的逻辑写 _safe cookie 后再试，最多 3 次
-  async function safeFetch(url, clearMobile) {
+  async function safeFetch(url) {
     let res = { status: 0, text: '', headers: '' };
     for (let i = 0; i < 3; i++) {
-      res = await rawPageFetch(url, clearMobile);
+      res = await rawPageFetch(url);
       const sm = (res.text || '').match(/var\s+safeid\s*=\s*['"]([^'"]+)['"]/);
       if (!res.status || !sm) return res;
       try { document.cookie = '_safe=' + sm[1] + '; path=/; max-age=31536000'; } catch (e) {}
@@ -267,7 +243,7 @@
     try { return new URL(a.getAttribute('href'), location.href).href; } catch (e) { return null; }
   };
 
-  // 原站总页数：取分页条里出现过的最大 page 值（PC 模板是 30 条/页的页数）
+  // 原站总页数：取分页条里出现过的最大 page 值（移动检索模板是 20 条/页的页数）
   const searchTotalPages = doc => {
     const pg = doc.querySelector('.pg, .pages');
     if (!pg) return 0;
@@ -279,37 +255,51 @@
     return max;
   };
 
-  // 把检索地址转成 PC 模板抓取地址：加 mobile=no 强制 PC 模板（fetch 侧必须立刻清 cookie）
-  function pcSearchUrl(url, page) {
+  // 检索地址补上 mobile=2，确保拿到触屏模板
+  function mobileSearchUrl(url, page) {
     try {
       const u = new URL(url, location.href);
       if (page) u.searchParams.set('page', String(page));
-      u.searchParams.set('mobile', 'no');
+      u.searchParams.set('mobile', '2');
       return u.href;
     } catch (e) { return url; }
   }
 
-  // 抓一页 PC 模板检索结果，解析出 li.pbw 列表
-  async function fetchPcSearch(url, page) {
-    const res = await safeFetch(pcSearchUrl(url, page), true);
+  // 解析移动检索页结果：.threadlist.n5_ssnrys > ul > li > a[href*=viewthread]
+  // 移动模板每条只有标题链接（没有版块名），版块名稍后从移动详情页顶部 .n5_tbys .dqym 取
+  function parseMobileSearchItems(doc) {
+    const root = doc.querySelector('.threadlist.n5_ssnrys');
+    if (!root) return { items: [], next: null, totalPages: 0 };
+    const out = [];
+    root.querySelectorAll('ul > li').forEach(li => {
+      const a = li.querySelector('a[href*="viewthread"]');
+      if (!a) return;
+      const href = a.getAttribute('href') || '';
+      const tid = (href.match(/tid=(\d+)/) || [])[1];
+      if (!tid) return;
+      out.push({ tid, href, titleHTML: a.innerHTML, style: a.getAttribute('style') || '' });
+    });
+    return { items: out, next: searchNextUrl(doc), totalPages: searchTotalPages(doc) };
+  }
+
+  // 抓一页移动检索结果（移动模板 20 条/页；筛选后仍按脚本的 30 条/页显示）
+  async function fetchMobileSearchPage(url) {
+    const res = await safeFetch(mobileSearchUrl(url));
     const text = res.text || '';
     if (!res.status) return { ok: false, retry: true, waitMs: 3000, msg: '请求原站失败（超时或连接中断）', next: null };
-    // 安全页挑战判定
     if (/var safeid=|static\/safe\/js/.test(text)) {
       return { ok: false, retry: true, waitMs: 3000, msg: '原站安全页拦截', next: null };
     }
-    let doc = null, items = [];
-    try {
-      doc = new DOMParser().parseFromString(text, 'text/html');
-      items = [...doc.querySelectorAll('#threadlist li.pbw')];
-    } catch (e) { doc = null; }
-    if (items.length) return { ok: true, doc, items, next: searchNextUrl(doc) };
+    let doc = null, parsed = null;
+    try { doc = new DOMParser().parseFromString(text, 'text/html'); parsed = parseMobileSearchItems(doc); } catch (e) { doc = null; }
+    if (parsed && parsed.items.length) {
+      return { ok: true, items: parsed.items, next: parsed.next, totalPages: parsed.totalPages };
+    }
     const info = classifySearchFailure(res);
-    // 连 #threadlist 都没有、也没命中任何拦截特征：Discuz 搜索快照过期的静默空壳
-    if (doc && !doc.getElementById('threadlist') && info.msg === '搜索结果页没有结果条目') {
+    if (doc && !doc.querySelector('.n5_ssnrys') && info.msg === '搜索结果页没有结果条目') {
       return { ok: false, retry: false, expired: true, msg: '搜索快照已失效（原站时效限制，隔太久不翻页就会过期）', next: null };
     }
-    return Object.assign({ ok: false, doc: null, items: [], next: null }, info);
+    return Object.assign({ ok: false, items: [], next: null }, info);
   }
 
   // ============================ 检索页 ============================
@@ -354,40 +344,16 @@
     try { localStorage.setItem(FILTER_KEY, JSON.stringify(st)); } catch (e) {}
   }
 
-  // PC 结果行 li.pbw → 移动端 li（标题 HTML 保留高亮，链接带 mobile=2）
-  function mobileItemFromPc(li) {
-    const tid = (li.id || '').trim();
-    if (!/^\d+$/.test(tid)) return null;
-    const a = li.querySelector('h3 a') || li.querySelector('a[href*="viewthread"]');
-    if (!a) return null;
-    const fl = li.querySelector('a[href*="forum-"]');
-    const forum = fl ? fl.textContent.trim() : '';
+  // 构造移动端结果 li（保留移动模板的高亮 / 颜色 style）
+  function makeSearchLi(raw) {
     const el = document.createElement('li');
-    el.dataset.tid = tid;
+    el.dataset.tid = raw.tid;
     const link = document.createElement('a');
-    let href = a.getAttribute('href') || '';
-    try {
-      const u = new URL(href, location.href);
-      u.searchParams.set('mobile', '2');
-      href = u.pathname + u.search;
-    } catch (e) {}
-    link.setAttribute('href', href);
-    link.innerHTML = a.innerHTML;
+    link.setAttribute('href', raw.href || `forum.php?mod=viewthread&tid=${raw.tid}&mobile=2`);
+    if (raw.style) link.setAttribute('style', raw.style);
+    link.innerHTML = raw.titleHTML;
     el.appendChild(link);
-    return { el, tid, forum, matches: true };
-  }
-
-  function appendPcItems(st, pcItems) {
-    const seen = new Set(st.items.map(it => it.tid));
-    const frag = document.createDocumentFragment();
-    pcItems.forEach(li => {
-      const item = mobileItemFromPc(li);
-      if (!item || seen.has(item.tid)) return;
-      seen.add(item.tid);
-      st.items.push(item);
-      frag.appendChild(item.el);
-    });
-    st.listEl.appendChild(frag);
+    return el;
   }
 
   // ============================ 检索页缩略图（详情页回捞） ============================
@@ -412,26 +378,56 @@
     return u && !isPlaceholder(u) && !isAvatarUrl(u) ? u : null;
   }
 
-  // 抓详情页取正文图：走页面上下文 fetch 的移动模板（带 mobile=2，不碰 mobile=no；同源 Cookie 正常通过安全页）
-  async function fetchDetailImages(tid) {
+  // 移动详情页一次回捞两样：版块名 + 正文缩略图。
+  // 版块名在顶部 .n5_tbys .dqym（如“综合讨论区”）；详情正文图是 .message img（最多取 5 张）。
+  // 游客打开阅读权限 >10 的帖子会跳登录页/提示页，.dqym 不是版块名，按空串处理（未知栏目不隐藏）。
+  const detailCache = new Map();
+  async function fetchDetailInfo(tid) {
+    if (detailCache.has(tid)) return detailCache.get(tid);
     const url = `https://${location.hostname}/forum.php?mod=viewthread&tid=${tid}&mobile=2`;
     for (let i = 0; i < DETAIL_MAX_TRIES; i++) {
-      const res = await safeFetch(url, false);
+      const res = await safeFetch(url);
       const text = res.text || '';
       if (res.status && !/var safeid=|static\/safe\/js/.test(text)) {
-        const urls = [];
+        let forum = '', urls = [];
         try {
           const doc = new DOMParser().parseFromString(text, 'text/html');
-          doc.querySelectorAll('.t_f img, .pcb img, .message img, .plc img').forEach(img => {
+          const f = doc.querySelector('.n5_tbys .dqym');
+          forum = f ? f.textContent.trim() : '';
+          if (/^(登录|用户登录|提示信息|搜索)$/.test(forum)) forum = '';
+          doc.querySelectorAll('.message img, .t_f img, .pcb img, .plc img').forEach(img => {
             const u = getRealSrc(img);
             if (u && !urls.includes(u) && urls.length < MAX_DETAIL_IMGS) urls.push(u);
           });
         } catch (e) {}
-        return urls;
+        const info = { forum, urls };
+        detailCache.set(tid, info);
+        return info;
       }
       if (i < DETAIL_MAX_TRIES - 1) await sleep(DETAIL_RETRY_DELAY);
     }
     return null;
+  }
+
+  // 批量回捞详情信息（并发 ≤5），按原顺序返回带 li、版块名、缩略图的条目
+  async function enrichSearchItems(rawItems) {
+    const out = new Array(rawItems.length);
+    let idx = 0;
+    await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT, rawItems.length) }, async () => {
+      while (idx < rawItems.length) {
+        const my = idx++;
+        const raw = rawItems[my];
+        let info = null;
+        try { info = await fetchDetailInfo(raw.tid); } catch (e) { info = null; }
+        const forum = info ? info.forum : '';
+        const urls = info ? info.urls : [];
+        const el = makeSearchLi(raw);
+        el.dataset.sehuaChecked = '1';
+        if (urls.length) el.appendChild(createSearchThumbWrap(raw.tid, urls));
+        out[my] = { el, tid: raw.tid, forum, matches: true };
+      }
+    }));
+    return out.filter(Boolean);
   }
 
   const thumbWidthRule = n => {
@@ -458,40 +454,6 @@
       wrap.appendChild(a);
     });
     return wrap;
-  }
-
-  // 逐条可见结果回捞缩略图（并发 ≤5；隐藏结果不抓；同一条只抓一次）
-  let thumbLoading = false, thumbPending = false;
-  async function loadSearchThumbs(st) {
-    if (thumbLoading) { thumbPending = true; return; }
-    thumbLoading = true;
-    try {
-      const tasks = st.items.filter(it => it.matches && it.el.style.display !== 'none'
-        && !it.el.querySelector('.sehua-thumb') && !it.el.dataset.sehuaChecked && !it.el.dataset.sehuaLoading);
-      let idx = 0;
-      await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT, tasks.length) }, async () => {
-        while (idx < tasks.length) {
-          const item = tasks[idx++];
-          const el = item.el;
-          if (el.style.display === 'none' || el.dataset.sehuaLoading || el.dataset.sehuaChecked || el.querySelector('.sehua-thumb')) continue;
-          el.dataset.sehuaLoading = '1';
-          const tip = Object.assign(document.createElement('div'), { className: 'sehua-thumb-loading', textContent: '缩略图加载中…' });
-          el.appendChild(tip);
-          let urls = null;
-          try { urls = await fetchDetailImages(item.tid); } catch (e) { urls = null; }
-          tip.remove();
-          delete el.dataset.sehuaLoading;
-          if (urls === null) continue;   // 被拦/超时：不标已检查，下次再试
-          el.dataset.sehuaChecked = '1';
-          if (urls.length && !el.querySelector('.sehua-thumb')) {
-            el.appendChild(createSearchThumbWrap(item.tid, urls));
-          }
-        }
-      }));
-    } finally {
-      thumbLoading = false;
-      if (thumbPending) { thumbPending = false; loadSearchThumbs(st); }
-    }
   }
 
   // 当前页能不能往后翻
@@ -556,25 +518,33 @@
     st.filling = true;
     paintSearchPager(st);
     let r;
-    try { r = await fetchPcSearch(st.nextUrl); }
+    try { r = await fetchMobileSearchPage(st.nextUrl); }
     catch (e) { r = { ok: false, retry: true, msg: '抓取下一页失败：' + ((e && e.message) || e) }; }
-    st.filling = false;
     if (!r.ok) {
+      st.filling = false;
       st.error = r.msg || '抓取下一页失败';
       if (r.expired) st.expired = true;
       if (!r.retry) st.nextUrl = null;
       paintSearchPager(st);
       return;
     }
-    appendPcItems(st, r.items);
+    // 跨页去重后，逐条回捞详情（版块名 + 缩略图）；本批回捞期间保持 filling
+    const seen = new Set(st.items.map(it => it.tid));
+    const raw = [];
+    r.items.forEach(it => { if (!seen.has(it.tid)) { seen.add(it.tid); raw.push(it); } });
+    let enriched = [];
+    try { enriched = await enrichSearchItems(raw); } catch (e) { enriched = []; }
+    st.filling = false;
+    enriched.forEach(it => st.listEl.appendChild(it.el));
+    st.items.push(...enriched);
     st.nextUrl = r.next;
+    if (r.totalPages) st.totalPages = r.totalPages;
     st.fetched += 1;
     st.readPages += 1;
     st.error = '';
     searchApplyFilter(st);
     syncSearchUrl(st);
     searchSchedule(st);
-    loadSearchThumbs(st);
   }
 
   function reSearchFromCurrent() {
@@ -593,7 +563,6 @@
     st.page = target;
     searchApplyFilter(st);
     searchSchedule(st);
-    loadSearchThumbs(st);
     if (st.listEl && st.listEl.scrollIntoView) st.listEl.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
@@ -626,6 +595,9 @@
     st.root = root;
     st.listEl = listEl;
 
+    // 当前移动检索页里的结果（20 条/页）先收下来，稍后回捞版块名后重建
+    const first = parseMobileSearchItems(document);
+
     // 原站分页条隐藏（内容由脚本跨页合并）
     root.querySelectorAll('.pg').forEach(pg => { pg.style.display = 'none'; });
 
@@ -639,7 +611,6 @@
       saveForumSwitchState(wrap);
       searchApplyFilter(st);
       searchSchedule(st);
-      loadSearchThumbs(st);
     }));
 
     // 自己的分页条
@@ -650,41 +621,34 @@
     if (pg) pg.insertAdjacentElement('beforebegin', pager.bar);
     else listEl.insertAdjacentElement('afterend', pager.bar);
 
-    // 先把原站那 20 条藏起来等 PC 页（30 条带版块名）回来
+    // 先把原站这 20 条藏起来：移动检索没有版块名，要逐条从移动详情页回捞版块名 + 缩略图
     const loading = Object.assign(document.createElement('div'), { className: 'sehua-loading', textContent: '正在读取搜索结果…' });
     listEl.style.display = 'none';
     listEl.insertAdjacentElement('beforebegin', loading);
 
     const urlPage = Math.max(1, +(new URLSearchParams(location.search).get('page') || 1));
-    let r = null;
-    for (let i = 0; i < 3; i++) {
-      r = await fetchPcSearch(location.href, urlPage);
-      if (r.ok) break;
-      if (!r.retry) break;
-      const wait = Math.max(1000, Math.min(r.waitMs || 2000, 10000));
-      loading.textContent = (r.msg || '读取失败') + `，${Math.ceil(wait / 1000)} 秒后重试…`;
-      await sleep(wait);
-    }
-    if (!r || !r.ok) {
-      loading.textContent = (r && r.msg ? r.msg : '读取搜索结果失败') + '，点这里重新加载';
-      loading.style.cursor = 'pointer';
-      loading.addEventListener('click', () => location.reload(), { once: true });
+    if (!first.items.length) {
+      loading.textContent = '没有搜索结果';
       return;
     }
 
+    loading.textContent = `正在获取版块与缩略图（${first.items.length} 条）…`;
+    let enriched = [];
+    try { enriched = await enrichSearchItems(first.items); } catch (e) { enriched = []; }
+
     Object.assign(st, {
-      items: [], page: 1, nextUrl: r.next, totalPages: searchTotalPages(r.doc),
+      items: [], page: 1, nextUrl: first.next, totalPages: first.totalPages,
       readPages: urlPage, filling: false, fetched: 0, error: '', expired: false
     });
     clearTimeout(st.timer);
     listEl.textContent = '';
-    appendPcItems(st, r.items);
+    st.items = enriched;
+    enriched.forEach(it => listEl.appendChild(it.el));
     loading.remove();
     listEl.style.display = '';
     pager.bar.style.display = '';
     searchApplyFilter(st);
     searchSchedule(st);
-    loadSearchThumbs(st);
   }
 
   // ============================ 路由 ============================
