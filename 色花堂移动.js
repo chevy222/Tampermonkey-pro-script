@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         色花堂移动
 // @namespace    http://98tang.com/
-// @version      4.2
+// @version      4.3
 // @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：全移动模板，栏目过滤 + 自动往后补页直到当前页满 30 条，版块名与缩略图从移动详情页回捞（带超时与进度）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-sehua 互相顶掉
-  const VERSION = '4.2';
+  const VERSION = '4.3';
 
   // ============================ 可调参数 ============================
 
@@ -65,12 +65,17 @@
 
   // ============================ 去广告 ============================
 
-  // 列表卡片：先把发布时间从作者头行里摘出来，挪到标题行右侧（标题 .n5_htnrbt 里、标题链接后面），
-  // 然后 removeUnused() 再把只剩头像/作者名的头行整行删掉
+  // 列表卡片：先把发布时间从作者头行里摘出来，挪到标题行右侧（标题链接后面），
+  // 然后 removeUnused() 再把只剩头像/作者名的头行整行删掉。
+  // 两种列表版式：
+  //   - 普通版式（style3，综合讨论区等）：标题在 .n5_htnrbt
+  //   - 图文版式（style1，国产原创 forum-2 等）：标题在 .n5_htnrtp.style1 .ztyzjj h1
   function relocateDate() {
     document.querySelectorAll('.n5_htmk').forEach(card => {
       const date = card.querySelector('.n5_htmktb .n5_mktbsj');
-      const title = card.querySelector('.n5_htnrbt');
+      const title = card.querySelector('.n5_htnrbt')
+        || card.querySelector('.n5_htnrtp.style1 .ztyzjj h1')
+        || card.querySelector('.n5_htnrtp .ztyzjj h1');
       if (!date || !title) return;
       date.classList.add('sehua-mobile-date');
       title.appendChild(date);
@@ -136,7 +141,11 @@
         // 改成 flex 横向排：标题链接自己两行截断，时间固定在标题行右侧（与 PC 版“日期并到标题行右侧”一致）
         + ' .n5_htmk .n5_htnrys .n5_htnrwz .n5_htnrbt { display: flex !important; align-items: flex-start; -webkit-box-orient: initial !important; -webkit-line-clamp: none !important; overflow: visible !important; }'
         + ' .n5_htmk .n5_htnrys .n5_htnrwz .n5_htnrbt > a { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; word-break: break-word; }'
+        // 图文版式 style1：标题在 .ztyzjj h1，同样 flex 横排让时间贴标题行右侧
+        + ' .n5_htmk .n5_htnrys .n5_htnrtp.style1 .ztyzjj h1 { display: flex !important; align-items: flex-start; }'
+        + ' .n5_htmk .n5_htnrys .n5_htnrtp.style1 .ztyzjj h1 > a { flex: 1 1 auto; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-overflow: ellipsis; word-break: break-word; }'
         + ' .sehua-mobile-date { flex: 0 0 auto; margin-left: 8px; font-size: 12px; font-weight: 400; line-height: 22px; color: #999; white-space: nowrap; }'
+        + ' .n5_htmk .n5_htnrys .style1 .sehua-mobile-date { line-height: 20px; }'
         + ' .mescroll-totop { display: none !important; }'
         // 检索页样式
         + ' .sehua-forum-switch { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 4px 10px 10px; font-size: 12px; color: #666; }'
