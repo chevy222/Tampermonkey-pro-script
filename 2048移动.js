@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         2048移动
 // @namespace    https://fby.hfz300.com/
-// @version      1.0
-// @description  2048 移动端：列表页/详情页去广告、去懒加载；检索页「所在版块」默认选中「國內原創」（fid=15）。
+// @version      1.1
+// @description  2048 移动端：列表页/详情页去广告、去懒加载，去掉页底快捷入口行（每日新域/直播盒子/安卓APP 等）；检索页「所在版块」默认选中「國內原創」（fid=15）。
 // @author       Chevy Yang
 // @match        https://bbs.jiuose.com/*
 // @run-at       document-idle
@@ -14,7 +14,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-t2048 互相顶掉
-  const VERSION = '1.0';
+  const VERSION = '1.1';
 
   // 观察者防抖间隔（毫秒）
   const OBSERVE_DEBOUNCE = 80;
@@ -25,7 +25,8 @@
   //   movie-banner  详情页「点此进入百万级影院」横幅
   //   reward-card   PC 版打赏推广卡
   //   reward-m      移动版打赏推广卡
-  const REMOVE_SELECTORS = ['.recs-wrapper', '.recs-head', '.recs-row', '.recs-pill', '.nav-container', '.movie-banner', '.reward-card', '.reward-m'];
+  //   footer-modern .quick-links  列表/详情页底部快捷入口行（每日新域 / 直播盒子 / 安卓APP / 本站漫画 / 民宿监控 / 联系客服）
+  const REMOVE_SELECTORS = ['.recs-wrapper', '.recs-head', '.recs-row', '.recs-pill', '.nav-container', '.movie-banner', '.reward-card', '.reward-m', '.footer-modern .quick-links'];
 
   // ============================ 哨兵 ============================
 
