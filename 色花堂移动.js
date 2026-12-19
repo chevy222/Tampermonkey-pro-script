@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         色花堂移动
 // @namespace    http://98tang.com/
-// @version      2.1
+// @version      2.2
 // @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：栏目过滤 + 自动往后补页直到当前页满 30 条 + 从详情页回捞缩略图。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
@@ -14,7 +14,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-sehua 互相顶掉
-  const VERSION = '2.1';
+  const VERSION = '2.2';
 
   // ============================ 可调参数 ============================
 
@@ -184,7 +184,9 @@
 
   // GM GET：带桌面 UA 拿 PC 模板检索页（30 条/页，每条带版块链接）。
   // 不能用页面 fetch 拼 mobile=no —— 那会给浏览器写 cPNj_2132_mobile=no cookie，把整站锁成 PC 版。
-  function gmGet(url) {
+  // 偶尔会撞原站 safeid 安全页：它自己的逻辑是把 safeid 写进 _safe cookie 再重试，
+  // 这里直接替它写 cookie 后重试同一请求，避免 GM 请求一上来就被安全页挡掉。
+  function gmRaw(url) {
     return new Promise(resolve => {
       const gm = (typeof GM !== 'undefined' && GM && typeof GM.xmlHttpRequest === 'function')
         ? GM.xmlHttpRequest.bind(GM) : null;
@@ -203,6 +205,18 @@
         ontimeout: () => resolve({ status: 0, text: '', headers: '' })
       });
     });
+  }
+
+  async function gmGet(url) {
+    let res = { status: 0, text: '', headers: '' };
+    for (let i = 0; i < 3; i++) {
+      res = await gmRaw(url);
+      const sm = (res.text || '').match(/var\s+safeid\s*=\s*['"]([^'"]+)['"]/);
+      if (!res.status || !sm) return res;
+      try { document.cookie = '_safe=' + sm[1] + '; path=/; max-age=31536000'; } catch (e) {}
+      await sleep(200);
+    }
+    return res;
   }
 
   // 把一次失败的检索响应归类：能不能重试、等多久、给人看什么话（与 PC 版同一套判断）
