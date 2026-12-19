@@ -1,12 +1,11 @@
 // ==UserScript==
 // @name         色花堂移动
 // @namespace    http://98tang.com/
-// @version      2.2
-// @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：栏目过滤 + 自动往后补页直到当前页满 30 条 + 从详情页回捞缩略图。
+// @version      3.0
+// @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：栏目过滤 + 自动往后补页直到当前页满 30 条 + 从详情页回捞缩略图（手机端一律走页面上下文 fetch，不用 GM 请求）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
-// @grant        GM.xmlHttpRequest
-// @grant        unsafeWindow
+// @grant        none
 // @noframes
 // ==/UserScript==
 
@@ -14,15 +13,9 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-sehua 互相顶掉
-  const VERSION = '2.2';
+  const VERSION = '3.0';
 
   // ============================ 可调参数 ============================
-
-  // PC 模板 UA：检索页需要拿 PC 模板的 30 条/页结果（带版块名），
-  // GM 请求用它拿 PC 页，不碰站点的 mobile=no cookie（mobile=no 会把整站锁成 PC 一小时）
-  const DESKTOP_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0';
-
-  const REQUEST_TIMEOUT = 15000;
 
   // 检索页默认隐藏的栏目（和 PC 版同一份清单，名字必须与版块链接文字完全一致）
   const BLOCK_FORUMS = ['求片问答悬赏区', '资源出售区', 'AI专区', '国产自拍', 'TXT小说下载', 'VR视频区', '激情都市'];
@@ -54,12 +47,17 @@
   if (document.documentElement.getAttribute('data-sehua-mobile') === VERSION) return;
   document.documentElement.setAttribute('data-sehua-mobile', VERSION);
 
+  // 页面加载时如果已经被 mobile=no 锁住，先清掉（即便当前是 PC 模板也执行，下次刷新即可回移动版）
+  try {
+    const locked = document.cookie.match(/(?:^|;\s*)([^=;\s]*mobile)=no(?:;|$)/);
+    if (locked) document.cookie = locked[1] + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=/; secure';
+  } catch (e) {}
+
   // 只处理触屏模板：PC 模板没有 .n5_tbys（触屏版导航条）
   if (!document.querySelector('.n5_tbys')) return;
 
-  // 沙箱里拿页面 jQuery（用于摘掉站点 lazyload 的 appear 处理器）
+  // 拿页面 jQuery（用于摘掉站点 lazyload 的 appear 处理器；@grant none 与页面同上下文）
   function getPageJQuery() {
-    try { if (typeof unsafeWindow !== 'undefined' && unsafeWindow.jQuery) return unsafeWindow.jQuery; } catch (e) {}
     try { return window.jQuery || null; } catch (e) { return null; }
   }
 
@@ -182,35 +180,51 @@
 
   // ============================ 检索页网络请求 ============================
 
-  // GM GET：带桌面 UA 拿 PC 模板检索页（30 条/页，每条带版块链接）。
-  // 不能用页面 fetch 拼 mobile=no —— 那会给浏览器写 cPNj_2132_mobile=no cookie，把整站锁成 PC 版。
-  // 偶尔会撞原站 safeid 安全页：它自己的逻辑是把 safeid 写进 _safe cookie 再重试，
-  // 这里直接替它写 cookie 后重试同一请求，避免 GM 请求一上来就被安全页挡掉。
-  function gmRaw(url) {
-    return new Promise(resolve => {
-      const gm = (typeof GM !== 'undefined' && GM && typeof GM.xmlHttpRequest === 'function')
-        ? GM.xmlHttpRequest.bind(GM) : null;
-      if (!gm) { resolve({ status: 0, text: '', headers: '' }); return; }
-      gm({
-        method: 'GET',
-        url,
-        timeout: REQUEST_TIMEOUT,
-        headers: { 'User-Agent': DESKTOP_UA },
-        onload: resp => resolve({
-          status: resp.status || 0,
-          text: resp.responseText || '',
-          headers: resp.responseHeaders || ''
-        }),
-        onerror: () => resolve({ status: 0, text: '', headers: '' }),
-        ontimeout: () => resolve({ status: 0, text: '', headers: '' })
-      });
-    });
+  // 手机端不能走 GM 请求（会被原站 safeid 安全页拦，和 PC 端小米平板踩过的坑一样），
+  // 统一用页面上下文 fetch：自动携带同源 Cookie / 浏览器 UA，安全页正常放行。
+  // 注意：PC 模板要靠 URL 加 mobile=no 才拿到（页面 fetch 发不了桌面 UA），
+  // 而 mobile=no 会让站点下发 cPNj_2132_mobile=no（1 小时）把整站锁成 PC；
+  // 所以 PC 请求前后都要立刻把这个 cookie 清掉。
+  function getMobileCookieName() {
+    let pre = '';
+    try { pre = window.cookiepre || ''; } catch (e) {}
+    if (!pre) {
+      const m = (document.documentElement.innerHTML || '').match(/cookiepre\s*=\s*['"]([^'"]+)['"]/);
+      if (m) pre = m[1];
+    }
+    return (pre || 'cPNj_2132_') + 'mobile';
   }
 
-  async function gmGet(url) {
+  function clearMobileCookie() {
+    try {
+      document.cookie = getMobileCookieName() + '=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=/; secure';
+    } catch (e) {}
+  }
+
+  function rawHeaders(h) {
+    try { return [...h].map(([k, v]) => k + ': ' + v).join('\r\n'); } catch (e) { return ''; }
+  }
+
+  async function rawPageFetch(url, clearMobile) {
+    let res = { status: 0, text: '', headers: '' };
+    try {
+      const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      if (clearMobile) clearMobileCookie();   // 响应头 Set-Cookie 已落地，立刻清掉 mobile=no
+      res = { status: r.status, text: await r.text(), headers: rawHeaders(r.headers) };
+    } catch (e) {
+      res = { status: 0, text: '', headers: '' };
+    } finally {
+      if (clearMobile) clearMobileCookie();
+    }
+    return res;
+  }
+
+  // 安全页兜底：万一段 fetch 仍拿到 safeid 挑战页（如 cookie 刚过期），
+  // 模仿站点自己的逻辑写 _safe cookie 后再试，最多 3 次
+  async function safeFetch(url, clearMobile) {
     let res = { status: 0, text: '', headers: '' };
     for (let i = 0; i < 3; i++) {
-      res = await gmRaw(url);
+      res = await rawPageFetch(url, clearMobile);
       const sm = (res.text || '').match(/var\s+safeid\s*=\s*['"]([^'"]+)['"]/);
       if (!res.status || !sm) return res;
       try { document.cookie = '_safe=' + sm[1] + '; path=/; max-age=31536000'; } catch (e) {}
@@ -265,19 +279,19 @@
     return max;
   };
 
-  // 把浏览器地址转成 PC 模板抓取地址：只去掉 mobile 参数（桌面 UA 自然回 PC 模板），不动 location
+  // 把检索地址转成 PC 模板抓取地址：加 mobile=no 强制 PC 模板（fetch 侧必须立刻清 cookie）
   function pcSearchUrl(url, page) {
     try {
       const u = new URL(url, location.href);
       if (page) u.searchParams.set('page', String(page));
-      u.searchParams.delete('mobile');
+      u.searchParams.set('mobile', 'no');
       return u.href;
     } catch (e) { return url; }
   }
 
   // 抓一页 PC 模板检索结果，解析出 li.pbw 列表
-  async function fetchPcSearch(url) {
-    const res = await gmGet(url);
+  async function fetchPcSearch(url, page) {
+    const res = await safeFetch(pcSearchUrl(url, page), true);
     const text = res.text || '';
     if (!res.status) return { ok: false, retry: true, waitMs: 3000, msg: '请求原站失败（超时或连接中断）', next: null };
     // 安全页挑战判定
@@ -398,11 +412,11 @@
     return u && !isPlaceholder(u) && !isAvatarUrl(u) ? u : null;
   }
 
-  // 抓详情页取正文图：用 GM 桌面 UA 拿 PC 模板（不传 mobile 参数，不碰 mobile cookie）
+  // 抓详情页取正文图：走页面上下文 fetch 的移动模板（带 mobile=2，不碰 mobile=no；同源 Cookie 正常通过安全页）
   async function fetchDetailImages(tid) {
-    const url = `https://${location.hostname}/forum.php?mod=viewthread&tid=${tid}`;
+    const url = `https://${location.hostname}/forum.php?mod=viewthread&tid=${tid}&mobile=2`;
     for (let i = 0; i < DETAIL_MAX_TRIES; i++) {
-      const res = await gmGet(url);
+      const res = await safeFetch(url, false);
       const text = res.text || '';
       if (res.status && !/var safeid=|static\/safe\/js/.test(text)) {
         const urls = [];
@@ -542,7 +556,7 @@
     st.filling = true;
     paintSearchPager(st);
     let r;
-    try { r = await fetchPcSearch(pcSearchUrl(st.nextUrl)); }
+    try { r = await fetchPcSearch(st.nextUrl); }
     catch (e) { r = { ok: false, retry: true, msg: '抓取下一页失败：' + ((e && e.message) || e) }; }
     st.filling = false;
     if (!r.ok) {
@@ -644,7 +658,7 @@
     const urlPage = Math.max(1, +(new URLSearchParams(location.search).get('page') || 1));
     let r = null;
     for (let i = 0; i < 3; i++) {
-      r = await fetchPcSearch(pcSearchUrl(location.href, urlPage));
+      r = await fetchPcSearch(location.href, urlPage);
       if (r.ok) break;
       if (!r.retry) break;
       const wait = Math.max(1000, Math.min(r.waitMs || 2000, 10000));
