@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         2048移动
 // @namespace    https://fby.hfz300.com/
-// @version      1.2
-// @description  2048 移动端：列表页/详情页去广告、去懒加载，去掉页底快捷入口行（每日新域/直播盒子/安卓APP 等）与回到顶部按钮；检索页「所在版块」默认选中「國內原創」（fid=15）。
+// @version      1.3
+// @description  2048 移动端：列表页/详情页去广告、去懒加载，去掉页底快捷入口行（每日新域/直播盒子/安卓APP 等）、回到顶部按钮与详情页作者卡；检索页「所在版块」默认选中「國內原創」（fid=15）。
 // @author       Chevy Yang
 // @match        https://bbs.jiuose.com/*
 // @run-at       document-idle
@@ -14,7 +14,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-t2048 互相顶掉
-  const VERSION = '1.2';
+  const VERSION = '1.3';
 
   // 观察者防抖间隔（毫秒）
   const OBSERVE_DEBOUNCE = 80;
@@ -27,7 +27,8 @@
   //   reward-m      移动版打赏推广卡
   //   footer-modern .quick-links  列表/详情页底部快捷入口行（每日新域 / 直播盒子 / 安卓APP / 本站漫画 / 民宿监控 / 联系客服）
   //   #up-down / .btnTop / #back-to-top-button  回到顶部浮动按钮（列表页是 .btnTop，详情页是 a#back-to-top-button）
-  const REMOVE_SELECTORS = ['.recs-wrapper', '.recs-head', '.recs-row', '.recs-pill', '.nav-container', '.movie-banner', '.reward-card', '.reward-m', '.footer-modern .quick-links', '#up-down', '.up-down', '.btnTop', '#back-to-top-button'];
+  //   .pw-usercard  详情页楼主作者卡（头像 / 用户名 / 等级 / 发短消息 / Ta的主题）
+  const REMOVE_SELECTORS = ['.recs-wrapper', '.recs-head', '.recs-row', '.recs-pill', '.nav-container', '.movie-banner', '.reward-card', '.reward-m', '.footer-modern .quick-links', '#up-down', '.up-down', '.btnTop', '#back-to-top-button', '.pw-usercard'];
 
   // ============================ 哨兵 ============================
 
@@ -44,7 +45,20 @@
 
   function removeMatching(root) {
     if (!root || !root.querySelectorAll) return;
-    root.querySelectorAll(REMOVE_SELECTORS.join(',')).forEach(el => el.remove());
+    root.querySelectorAll(REMOVE_SELECTORS.join(',')).forEach(el => {
+      if (el.classList.contains('pw-usercard')) {
+        // 作者卡独占一个 td.r_two（对应一行 tr），移除后把空壳一起清掉，避免残留行高/边框
+        const td = el.closest('td.r_two');
+        const tr = td && td.parentElement;
+        el.remove();
+        if (td && !td.children.length) {
+          if (tr && tr.tagName === 'TR' && tr.children.length === 1) tr.remove();
+          else td.remove();
+        }
+        return;
+      }
+      el.remove();
+    });
   }
 
   // ============================ 去懒加载 ============================
