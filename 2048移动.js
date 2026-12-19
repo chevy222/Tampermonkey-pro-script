@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         2048移动
 // @namespace    https://fby.hfz300.com/
-// @version      1.4
-// @description  2048 移动端：列表页/详情页去广告、去懒加载，去掉页底快捷入口行（每日新域/直播盒子/安卓APP 等）、回到顶部按钮与详情页作者卡；检索页铺满视口、默认选中「國內原創」（fid=15）。
+// @version      1.5
+// @description  2048 移动端：列表页/详情页去广告、去懒加载，去掉页底快捷入口行（每日新域/直播盒子/安卓APP 等）、回到顶部按钮与详情页作者卡；检索页铺满视口、缩略图按原图方向裁成 4:3/3:4、默认选中「國內原創」（fid=15）。
 // @author       Chevy Yang
 // @match        https://bbs.jiuose.com/*
 // @run-at       document-idle
@@ -14,7 +14,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-t2048 互相顶掉
-  const VERSION = '1.4';
+  const VERSION = '1.5';
 
   // 观察者防抖间隔（毫秒）
   const OBSERVE_DEBOUNCE = 80;
@@ -132,9 +132,32 @@
       'body.sehua-2048-search .main-wrap > #main { width: 100% !important; max-width: none !important; margin: 0 !important; padding-left: 10px !important; padding-right: 10px !important; box-sizing: border-box !important; }',
       'body.sehua-2048-search .search-container, body.sehua-2048-search .search-main, body.sehua-2048-search .search-input { width: 100% !important; max-width: none !important; box-sizing: border-box !important; }',
       'body.sehua-2048-search .search-container { margin-left: 0 !important; margin-right: 0 !important; }',
-      'body.sehua-2048-search #main > .t, body.sehua-2048-search #main > .t > table { width: 100% !important; max-width: none !important; margin-left: 0 !important; margin-right: 0 !important; box-sizing: border-box !important; }'
+      'body.sehua-2048-search #main > .t, body.sehua-2048-search #main > .t > table { width: 100% !important; max-width: none !important; margin-left: 0 !important; margin-right: 0 !important; box-sizing: border-box !important; }',
+      // 缩略图：宽屏下原样式固定高度会把图拉扁，这里改为两列等宽 + 按比例自适应高度
+      'body.sehua-2048-search .thumb-box { display: flex !important; flex-wrap: wrap !important; align-items: flex-start !important; gap: 6px !important; width: 100% !important; height: auto !important; max-height: none !important; overflow: visible !important; }',
+      'body.sehua-2048-search .thumb-box img.thumb-img { flex: 0 0 calc(50% - 3px) !important; width: calc(50% - 3px) !important; max-width: calc(50% - 3px) !important; height: auto !important; max-height: none !important; aspect-ratio: 4 / 3 !important; object-fit: cover !important; object-position: center !important; display: block !important; margin: 0 !important; }',
+      'body.sehua-2048-search .thumb-box img.thumb-img.sehua-thumb-portrait { aspect-ratio: 3 / 4 !important; }'
     ].join('\n');
     document.head.appendChild(style);
+  }
+
+  // 检索页缩略图比例：横图/方图 4:3，竖图 3:4（加载后按 naturalWidth/naturalHeight 判定方向）。
+  // CSS 默认 4:3，竖图加载后挂 .sehua-thumb-portrait 切 3:4
+  function watchThumbRatio(img) {
+    if (!img || img.dataset.sehuaRatioWatch) return;
+    img.dataset.sehuaRatioWatch = '1';
+    const apply = () => {
+      const w = img.naturalWidth || 0, h = img.naturalHeight || 0;
+      if (!w || !h) return;
+      img.classList.toggle('sehua-thumb-portrait', h > w);
+    };
+    img.addEventListener('load', apply);
+    if (img.complete && img.naturalWidth) apply();
+  }
+
+  function sweepThumbRatios(root) {
+    if (location.pathname.indexOf('/search.php') === -1) return;
+    (root || document).querySelectorAll('.thumb-box img.thumb-img, .thumb-box img.lazyimg').forEach(watchThumbRatio);
   }
 
   // ============================ 检索页默认板块 ============================
@@ -157,8 +180,9 @@
   // ============================ 启动 ============================
 
   function processRoot(root) {
-    removeMatching(root);   // 先清广告再扫图：广告块里的图不处理
+    removeMatching(root);     // 先清广告再扫图：广告块里的图不处理
     sweep(root);
+    sweepThumbRatios(root);   // 检索页缩略图按原图方向控制比例
   }
 
   let debounceTimer = null;
