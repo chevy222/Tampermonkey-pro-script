@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         2048移动
 // @namespace    https://fby.hfz300.com/
-// @version      1.3
-// @description  2048 移动端：列表页/详情页去广告、去懒加载，去掉页底快捷入口行（每日新域/直播盒子/安卓APP 等）、回到顶部按钮与详情页作者卡；检索页「所在版块」默认选中「國內原創」（fid=15）。
+// @version      1.4
+// @description  2048 移动端：列表页/详情页去广告、去懒加载，去掉页底快捷入口行（每日新域/直播盒子/安卓APP 等）、回到顶部按钮与详情页作者卡；检索页铺满视口、默认选中「國內原創」（fid=15）。
 // @author       Chevy Yang
 // @match        https://bbs.jiuose.com/*
 // @run-at       document-idle
@@ -14,7 +14,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-t2048 互相顶掉
-  const VERSION = '1.3';
+  const VERSION = '1.4';
 
   // 观察者防抖间隔（毫秒）
   const OBSERVE_DEBOUNCE = 80;
@@ -118,6 +118,25 @@
     root.querySelectorAll('img[data-original], img[data-src], img[data-lazy-src], img[ess-data], img[loading="lazy"], img.lazy').forEach(deLazyImg);
   }
 
+  // ============================ 检索页宽屏铺满 ============================
+
+  // 移动模板在宽视口（平板 / 大屏模拟）下把搜索框和结果列表限制在约 400px 居中，两边留白很大。
+  // 只在 /search.php 给 body 挂类并放宽这些容器的宽度限制，列表页/详情页不受影响
+  function applySearchWideLayout() {
+    if (location.pathname.indexOf('/search.php') === -1) return;
+    document.body.classList.add('sehua-2048-search');
+    const style = document.createElement('style');
+    style.id = 'sehua-2048-search-wide';
+    style.textContent = [
+      'body.sehua-2048-search .main-wrap { width: 100% !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }',
+      'body.sehua-2048-search .main-wrap > #main { width: 100% !important; max-width: none !important; margin: 0 !important; padding-left: 10px !important; padding-right: 10px !important; box-sizing: border-box !important; }',
+      'body.sehua-2048-search .search-container, body.sehua-2048-search .search-main, body.sehua-2048-search .search-input { width: 100% !important; max-width: none !important; box-sizing: border-box !important; }',
+      'body.sehua-2048-search .search-container { margin-left: 0 !important; margin-right: 0 !important; }',
+      'body.sehua-2048-search #main > .t, body.sehua-2048-search #main > .t > table { width: 100% !important; max-width: none !important; margin-left: 0 !important; margin-right: 0 !important; box-sizing: border-box !important; }'
+    ].join('\n');
+    document.head.appendChild(style);
+  }
+
   // ============================ 检索页默认板块 ============================
 
   // 「所在版块」默认选中国内原创（fid=15）。
@@ -151,6 +170,7 @@
   // 站点 AJAX 插入新行/新图时扫描新节点；src 已在初始全扫时设好，不监听属性变化
   new MutationObserver(scheduleProcess).observe(document.documentElement, { childList: true, subtree: true });
 
-  applyDefaultSearchBoard();   // 仅检索页生效；只做一次，不挂观察者
+  applySearchWideLayout();    // 仅检索页生效
+  applyDefaultSearchBoard();  // 仅检索页生效；只做一次，不挂观察者
   processRoot(document);
 })();
