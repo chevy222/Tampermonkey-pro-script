@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         色花堂移动
 // @namespace    http://98tang.com/
-// @version      4.0
-// @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：全移动模板，栏目过滤 + 自动往后补页直到当前页满 30 条，版块名与缩略图从移动详情页回捞。
+// @version      4.1
+// @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：全移动模板，栏目过滤 + 自动往后补页直到当前页满 30 条，版块名与缩略图从移动详情页回捞（带超时与进度）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
 // @grant        none
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-sehua 互相顶掉
-  const VERSION = '4.0';
+  const VERSION = '4.1';
 
   // ============================ 可调参数 ============================
 
@@ -30,11 +30,13 @@
   const SEARCH_FILL_GAP = 5000;
   const SEARCH_FILL_MAX = 12;
 
-  // 检索页从详情页回捞缩略图：单帖最多取几张、并发数、取图失败重试
+  // 检索页从详情页回捞缩略图：单帖最多取几张、并发数、取图失败重试、单请求超时
   const MAX_DETAIL_IMGS = 5;
   const MAX_CONCURRENT = 5;
   const DETAIL_MAX_TRIES = 2;
   const DETAIL_RETRY_DELAY = 2000;
+  const SEARCH_FETCH_TIMEOUT = 12000;
+  const DETAIL_FETCH_TIMEOUT = 8000;
 
   // 缩略图网格间距
   const THUMB_GAP = 8;
@@ -186,21 +188,25 @@
     try { return [...h].map(([k, v]) => k + ': ' + v).join('\r\n'); } catch (e) { return ''; }
   }
 
-  async function rawPageFetch(url) {
+  async function rawPageFetch(url, timeout) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), timeout || SEARCH_FETCH_TIMEOUT);
     try {
-      const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      const r = await fetch(url, { credentials: 'same-origin', cache: 'no-store', signal: ctl.signal });
       return { status: r.status, text: await r.text(), headers: rawHeaders(r.headers) };
     } catch (e) {
       return { status: 0, text: '', headers: '' };
+    } finally {
+      clearTimeout(timer);
     }
   }
 
   // 安全页兜底：万一 fetch 拿到 safeid 挑战页（如 cookie 刚过期），
   // 模仿站点自己的逻辑写 _safe cookie 后再试，最多 3 次
-  async function safeFetch(url) {
+  async function safeFetch(url, timeout) {
     let res = { status: 0, text: '', headers: '' };
     for (let i = 0; i < 3; i++) {
-      res = await rawPageFetch(url);
+      res = await rawPageFetch(url, timeout);
       const sm = (res.text || '').match(/var\s+safeid\s*=\s*['"]([^'"]+)['"]/);
       if (!res.status || !sm) return res;
       try { document.cookie = '_safe=' + sm[1] + '; path=/; max-age=31536000'; } catch (e) {}
@@ -386,7 +392,7 @@
     if (detailCache.has(tid)) return detailCache.get(tid);
     const url = `https://${location.hostname}/forum.php?mod=viewthread&tid=${tid}&mobile=2`;
     for (let i = 0; i < DETAIL_MAX_TRIES; i++) {
-      const res = await safeFetch(url);
+      const res = await safeFetch(url, DETAIL_FETCH_TIMEOUT);
       const text = res.text || '';
       if (res.status && !/var safeid=|static\/safe\/js/.test(text)) {
         let forum = '', urls = [];
@@ -410,9 +416,9 @@
   }
 
   // 批量回捞详情信息（并发 ≤5），按原顺序返回带 li、版块名、缩略图的条目
-  async function enrichSearchItems(rawItems) {
+  async function enrichSearchItems(rawItems, onProgress) {
     const out = new Array(rawItems.length);
-    let idx = 0;
+    let idx = 0, done = 0;
     await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT, rawItems.length) }, async () => {
       while (idx < rawItems.length) {
         const my = idx++;
@@ -425,6 +431,8 @@
         el.dataset.sehuaChecked = '1';
         if (urls.length) el.appendChild(createSearchThumbWrap(raw.tid, urls));
         out[my] = { el, tid: raw.tid, forum, matches: true };
+        done += 1;
+        if (onProgress) { try { onProgress(done, rawItems.length); } catch (e) {} }
       }
     }));
     return out.filter(Boolean);
@@ -632,9 +640,13 @@
       return;
     }
 
-    loading.textContent = `正在获取版块与缩略图（${first.items.length} 条）…`;
+    loading.textContent = `正在获取版块与缩略图（0/${first.items.length}）…`;
     let enriched = [];
-    try { enriched = await enrichSearchItems(first.items); } catch (e) { enriched = []; }
+    try {
+      enriched = await enrichSearchItems(first.items, (d, t) => {
+        loading.textContent = `正在获取版块与缩略图（${d}/${t}）…`;
+      });
+    } catch (e) { enriched = []; }
 
     Object.assign(st, {
       items: [], page: 1, nextUrl: first.next, totalPages: first.totalPages,
