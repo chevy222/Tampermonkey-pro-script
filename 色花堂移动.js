@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         色花堂移动
 // @namespace    http://98tang.com/
-// @version      4.3
+// @version      4.4
 // @description  色花堂触屏版：清理列表页/详情页广告，去掉列表作者信息行（头像/作者名，发布时间挪到标题后）、列表底部统计行（回复/点赞/查看）、底部「发布主题/社区版块」栏、搜索页底部导航栏与返回顶部按钮，去掉详情页底部操作栏与回到顶部按钮；列表缩略图去懒加载；检索页：全移动模板，栏目过滤 + 自动往后补页直到当前页满 30 条，版块名与缩略图从移动详情页回捞（带超时与进度）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致；用独立属性，避免和 PC 版 data-sehua 互相顶掉
-  const VERSION = '4.3';
+  const VERSION = '4.4';
 
   // ============================ 可调参数 ============================
 
@@ -181,6 +181,8 @@
       const real = img.getAttribute('data-original');
       img.loaded = true;
       img.classList.remove('lazy');
+      // 图床（Cloudflare）无 Referer 直链会返回 403 人机挑战；显式声明 origin 保证带 Referer
+      img.referrerPolicy = 'origin';
       if (real) img.setAttribute('src', real);
       if (jq && typeof jq === 'function') {
         try { jq(img).off('appear'); } catch (e) {}
@@ -475,6 +477,8 @@
       const img = document.createElement('img');
       img.decoding = 'async';
       img.alt = '';
+      // 图床（Cloudflare）无 Referer 直链会返回 403 人机挑战；显式声明 origin 保证带 Referer
+      img.referrerPolicy = 'origin';
       img.addEventListener('load', () => {
         if (img.naturalWidth && img.naturalWidth < img.naturalHeight) a.classList.add('sehua-port');
       });
