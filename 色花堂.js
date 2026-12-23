@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         色花堂
 // @namespace    http://98tang.com/
-// @version      5.43
+// @version      5.44
 // @description  色花堂：去广告；PC 列表页注入移动版缩略图（默认 4:3 横框，竖图加载完成后切 3:4 竖框，均居中裁切不拉伸；每行最多 5 张；右上角图片总数角标；宽屏单列，日期并到标题行右侧；移动版无图的帖子从详情页补图）；图片按队列节奏加载（默认 10 张/秒、在途≤10、首屏突发 10，缩略图显式带 origin Referer 绕过图床 Cloudflare 人机挑战），"新帖瀑布流"右边有队列模式开关（关闭即一次性全量加载，状态存本地）；详情页宽屏、正文图去懒加载；检索页/导读页宽屏单列 + 栏目过滤 + 按筛选结果自动翻页补齐（凑不满一页就往后抓原站，最多 12 页）+ 拦截原因分类重试（验证码/未登录不重试，限频按原站给的等待秒数）；排行榜页宽屏适配 + 列表内注入详情页缩略图（首页两栏列表与"更多"表格两种版式共用，版块排行无帖子链接自动跳过）；右下角加载进度胶囊（翻页重算，继续补齐累加）。
 // @author       Chevy Yang
 // @match        https://ianx.t5zcq.com/*
@@ -13,7 +13,7 @@
   'use strict';
 
   // 哨兵版本值，与元数据 @version 保持一致
-  const VERSION = '5.43';
+  const VERSION = '5.44';
 
   // 小米平板浏览器：GM 请求会被原站 safeid 安全页拦，改用页面上下文 fetch
   const IS_MIUI = /XiaoMi\/MiuiBrowser/i.test(navigator.userAgent);
@@ -82,14 +82,14 @@
   // 令牌桶滚动发放，完成即抢下一张，不等整批。
   // 2026-12 实测图床 tu.jhdnsd1.courses 带 Referer 直接 200（CF 缓存 HIT），
   // 单张 TTFB 约 1.3s、100~220KB；原来 4张/秒+在途6 会让 60 张图至少排 15s，
-  // 且 10s 超时会把排队/慢图批量打成"等待中"，所以放宽并发与起始速率、超时改 15s
+  // 所以放宽并发与起始速率；单张占用超时仍保持 10s
   const IMG_INFLIGHT_MAX = 10;
   const IMG_START_PER_SEC = 10;
   const IMG_TOKEN_CAP = 10;
 
   // 单张图最多占用池内并发/令牌配额多久就释放（防图床黑洞挂起占满并发槽，挡住后面的图）。
   // 只释放配额，不判定成败：之后图迟到落地照常补结算，永不落地则一直显示"等待中"等用户介入
-  const IMG_HOLD_TIMEOUT = 15000;
+  const IMG_HOLD_TIMEOUT = 10000;
 
   // 队列模式开关状态的 localStorage 键名（'0'=关闭，改为一次性全量加载）
   const QUEUE_KEY = 'sehuaQueueMode';
